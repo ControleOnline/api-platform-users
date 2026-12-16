@@ -34,7 +34,6 @@ final class RecoveryAccess
         min: PasswordPolicyService::MIN_LENGTH,
         minMessage: 'A senha precisa ter pelo menos {{ limit }} caracteres.',
     )]
-    #[Assert\NotCompromisedPassword(message: PasswordPolicyService::MSG_COMPROMISED)]
     public $password;
 
     #[Assert\NotBlank]
