@@ -7,9 +7,6 @@ require_once dirname(__DIR__, 2) . '/src/Service/PasswordPolicyService.php';
 use ControleOnline\Service\PasswordPolicyService;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
-use Symfony\Component\Validator\ConstraintViolation;
-use Symfony\Component\Validator\ConstraintViolationList;
-use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 class PasswordPolicyServiceTest extends TestCase
 {
@@ -31,30 +28,27 @@ class PasswordPolicyServiceTest extends TestCase
         $service->assertValid('123');
     }
 
-    public function testAcceptsValidLengthWhenValidatorAbsent(): void
+    public function testAcceptsMinimumLengthPassword(): void
     {
-        $service = new PasswordPolicyService(null);
+        $service = new PasswordPolicyService();
         $service->assertValid('abcdef');
         $this->assertTrue(true);
     }
 
-    public function testRejectsCompromisedPasswordWithPortugueseMessage(): void
+    public function testAcceptsCommonPasswordWithoutBreachCheck(): void
     {
-        $violation = new ConstraintViolation(
-            'This password has been leaked in a data breach, it must not be used. Please use another password.',
-            null,
-            [],
-            '123456',
-            '',
-            '123456'
-        );
-        $validator = $this->createMock(ValidatorInterface::class);
-        $validator->method('validate')->willReturn(new ConstraintViolationList([$violation]));
+        // Product decision (2026-12-16): passwords found in public breaches are accepted.
+        $service = new PasswordPolicyService();
+        $service->assertValid('123456', '123456');
+        $this->assertTrue(true);
+    }
 
-        $service = new PasswordPolicyService($validator);
+    public function testRejectsConfirmMismatch(): void
+    {
+        $service = new PasswordPolicyService();
         $this->expectException(BadRequestHttpException::class);
-        $this->expectExceptionMessage(PasswordPolicyService::MSG_COMPROMISED);
-        $service->assertValid('123456');
+        $this->expectExceptionMessage(PasswordPolicyService::MSG_CONFIRM_MISMATCH);
+        $service->assertValid('abcdef', 'abcdeg');
     }
 
     public function testMapErrorMessageTranslatesEnglishBreach(): void
@@ -66,11 +60,12 @@ class PasswordPolicyServiceTest extends TestCase
         $this->assertSame(PasswordPolicyService::MSG_COMPROMISED, $mapped);
     }
 
-    public function testHelpLinesExposeMinLength(): void
+    public function testHelpLinesExposeMinLengthOnly(): void
     {
         $service = new PasswordPolicyService();
         $lines = $service->getHelpLines();
-        $this->assertNotEmpty($lines);
+        $this->assertCount(1, $lines);
         $this->assertStringContainsString((string) PasswordPolicyService::MIN_LENGTH, $lines[0]);
+        $this->assertStringNotContainsString('vaza', implode(' ', $lines));
     }
 }
