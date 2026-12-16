@@ -149,7 +149,7 @@ class UserServiceTest extends TestCase
         $joins = $queryBuilder->getDQLPart('join')['u'];
         self::assertCount(3, $joins);
         self::assertSame('user_people_link.people = user_people.id AND user_people_link.enable = true', $joins[1]->getCondition());
-        self::assertSame('user_people_company.enabled = true', $joins[2]->getCondition());
+        self::assertSame('user_people_company.enable = true', $joins[2]->getCondition());
         self::assertSame([10], $queryBuilder->getParameter('managedCompanies')->getValue());
         self::assertSame(1, $queryBuilder->getParameter('myPeopleId')->getValue());
         self::assertStringContainsString('user_people.id = :myPeopleId', (string) $queryBuilder->getDQLPart('where'));
