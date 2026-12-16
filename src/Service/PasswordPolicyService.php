@@ -3,12 +3,12 @@
 namespace ControleOnline\Service;
 
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
-use Symfony\Component\Validator\Constraints as Assert;
-use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 /**
  * Canonical password policy for create / change / recovery flows.
- * Rules: minimum length + not compromised (Have I Been Pwned).
+ * Rules: minimum length + confirmation must match.
+ * The "not compromised" (Have I Been Pwned) check was removed by product decision
+ * (2026-12-16); two-factor authentication will cover account protection instead.
  * Messages are Portuguese product copy — do not expose raw English validator text.
  */
 class PasswordPolicyService
@@ -17,12 +17,12 @@ class PasswordPolicyService
 
     public const MSG_REQUIRED = 'A senha é obrigatória.';
     public const MSG_MIN_LENGTH = 'A senha precisa ter pelo menos %d caracteres.';
+    /**
+     * @deprecated No longer produced by this policy. Kept only so mapErrorMessage
+     *             can translate breach messages coming from older deployments.
+     */
     public const MSG_COMPROMISED = 'Esta senha não pode ser usada porque consta em lista de senhas comprometidas (vazamento de dados). Escolha outra senha.';
     public const MSG_CONFIRM_MISMATCH = 'A senha e a confirmação devem ser iguais.';
-
-    public function __construct(
-        private ?ValidatorInterface $validator = null
-    ) {}
 
     public function getMinLength(): int
     {
@@ -33,7 +33,6 @@ class PasswordPolicyService
     {
         return [
             sprintf('Mínimo de %d caracteres.', self::MIN_LENGTH),
-            'Não use senhas que já tenham vazado em vazamentos públicos de dados.',
         ];
     }
 
@@ -61,27 +60,6 @@ class PasswordPolicyService
                 throw new BadRequestHttpException(self::MSG_CONFIRM_MISMATCH);
             }
         }
-
-        if (!$this->validator instanceof ValidatorInterface) {
-            return;
-        }
-
-        $violations = $this->validator->validate(
-            $normalized,
-            [
-                new Assert\NotCompromisedPassword(
-                    message: self::MSG_COMPROMISED
-                ),
-            ]
-        );
-
-        if (count($violations) > 0) {
-            $message = (string) $violations[0]->getMessage();
-            if ($this->looksLikeEnglishBreachMessage($message)) {
-                $message = self::MSG_COMPROMISED;
-            }
-            throw new BadRequestHttpException($message);
-        }
     }
 
     /**
@@ -94,6 +72,7 @@ class PasswordPolicyService
             return $text;
         }
 
+        // Legacy: breach messages from older deployments still get PT copy.
         if ($this->looksLikeEnglishBreachMessage($text) || stripos($text, 'compromised') !== false) {
             return self::MSG_COMPROMISED;
         }
