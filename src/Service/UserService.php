@@ -402,7 +402,7 @@ class UserService
                 sprintf('%s.company', $peopleLinkAlias),
                 $companyAlias,
                 'WITH',
-                sprintf('%s.enabled = true', $companyAlias)
+                sprintf('%s.enable = true', $companyAlias)
             );
         }
 
