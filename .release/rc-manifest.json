@@ -1,15 +1,18 @@
 {
-  "version": "1.0.14",
+  "version": "1.0.15",
   "rc": 1,
-  "branch": "rc/1.0.14-rc.1",
-  "baseMaster": "60a2cbae131f50b4b28f7484cef8dd750aef4b71",
-  "baseTag": "v1.0.13",
+  "branch": "rc/1.0.15-rc.1",
+  "baseMaster": "820dee03993a685b02b6f63b0c7d0772b806e06b",
+  "baseTag": "v1.0.14",
   "tasks": [
-    71
+    230
   ],
-  "taskRepository": "ControleOnline/api-platform-users",
+  "taskRepository": "ControleOnline/api-platform-mcp",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-users": "a61b063f5d738c018f047ae8b5a141adbd97e3df"
+    "ControleOnline/api-platform-users": "88e40cbaecd4688546c39c7ee19370ad13e251db"
+  },
+  "validation": {
+    "rc1": "api-platform-mcp#230: refresh_token com rotação/reuso revoga família (hash em oauth_refresh_tokens, migração aditiva com down), TTL 60d deslizante, mcp:write opt-in, 503 em falha transitória. Delta único cca386a cherry-picked sobre master. PHPUnit 78 testes OK (CI PR #80)."
   }
 }
