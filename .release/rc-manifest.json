@@ -1,18 +1,18 @@
 {
-  "version": "1.0.15",
+  "version": "1.0.17",
   "rc": 1,
-  "branch": "rc/1.0.15-rc.1",
-  "baseMaster": "820dee03993a685b02b6f63b0c7d0772b806e06b",
-  "baseTag": "v1.0.14",
+  "branch": "rc/1.0.17-rc.1",
+  "baseMaster": "a87fc9f65e40cb5502e41d82e999ebe06cac40fc",
+  "baseTag": "v1.0.16",
   "tasks": [
     230
   ],
   "taskRepository": "ControleOnline/api-platform-mcp",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-users": "88e40cbaecd4688546c39c7ee19370ad13e251db"
+    "ControleOnline/api-platform-users": "26dfbc2a8d628a6402da3fd3028246182d517c2f"
   },
   "validation": {
-    "rc1": "api-platform-mcp#230: refresh_token com rotação/reuso revoga família (hash em oauth_refresh_tokens, migração aditiva com down), TTL 60d deslizante, mcp:write opt-in, 503 em falha transitória. Delta único cca386a cherry-picked sobre master. PHPUnit 78 testes OK (CI PR #80)."
+    "rc1": "api-platform-mcp#230: hotfix do boot do container (OAuthAuthorizationRedirectException excluída do autoregistro de services) sobre a 1.0.16. Delta único 5171e2a cherry-picked sobre master. PHPUnit 111 OK; bin/console about do api-community verificado localmente."
   }
 }
