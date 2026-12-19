@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ControleOnline\Service;
 
 use ControleOnline\Entity\User;
+use ControleOnline\Service\OAuth\OAuthAuthorizationRedirectException;
 use ControleOnline\Service\OAuth\OAuthException;
 use ControleOnline\Service\OAuth\OAuthRefreshTokenStoreInterface;
 use Psr\Cache\CacheItemPoolInterface;
@@ -30,6 +31,7 @@ final class OAuthService
     private const READ_SCOPE = 'mcp:read';
     private const WRITE_SCOPE = 'mcp:write';
     private const CLIENT_ID_TTL = 315360000;
+    public const DEFAULT_CLIENT_NAME = 'MCP Client';
     private string $issuer;
 
     /**
@@ -54,50 +56,141 @@ final class OAuthService
     }
 
     /**
+     * Dynamic Client Registration (RFC 7591) for public PKCE clients.
+     *
+     * Only redirect_uris is required. Optional metadata, when sent, is
+     * validated against what this server supports and echoed back.
+     *
      * @param array<string, mixed> $registration
-     * @return array{client_id: string, client_name: string, redirect_uris: list<string>, token_endpoint_auth_method: string}
+     * @return array{client_id: string, client_id_issued_at: int, client_name: string, redirect_uris: list<string>, grant_types: list<string>, response_types: list<string>, token_endpoint_auth_method: string, scope: string}
+     *
+     * @throws OAuthException invalid_client_metadata with a description
      */
     public function registerClient(array $registration): array
     {
-        $name = trim((string) ($registration['client_name'] ?? ''));
-        $redirectUris = $registration['redirect_uris'] ?? null;
+        $name = $registration['client_name'] ?? null;
+        if ($name !== null && !is_string($name)) {
+            throw new OAuthException('invalid_client_metadata', 'client_name must be a string');
+        }
+        $name = trim((string) $name);
+        if ($name === '') {
+            $name = self::DEFAULT_CLIENT_NAME;
+        }
+        if (mb_strlen($name) > 120) {
+            throw new OAuthException('invalid_client_metadata', 'client_name must have at most 120 characters');
+        }
 
-        if ($name === '' || mb_strlen($name) > 120 || !is_array($redirectUris) || $redirectUris === []) {
-            throw new \InvalidArgumentException('Invalid client metadata');
+        $redirectUris = $registration['redirect_uris'] ?? null;
+        if (!is_array($redirectUris) || $redirectUris === [] || !array_is_list($redirectUris)) {
+            throw new OAuthException('invalid_client_metadata', 'redirect_uris is required');
         }
 
         foreach ($redirectUris as $uri) {
             if (!is_string($uri)) {
-                throw new \InvalidArgumentException('Invalid redirect URI');
+                throw new OAuthException('invalid_client_metadata', 'redirect_uris must be strings');
             }
         }
 
         $redirectUris = array_values(array_unique(array_map('trim', $redirectUris)));
 
         if (count($redirectUris) > 10) {
-            throw new \InvalidArgumentException('Too many redirect URIs');
+            throw new OAuthException('invalid_client_metadata', 'At most 10 redirect_uris are allowed');
         }
 
         foreach ($redirectUris as $uri) {
             if (!$this->isAllowedRedirectUri($uri)) {
-                throw new \InvalidArgumentException('Invalid redirect URI');
+                throw new OAuthException(
+                    'invalid_client_metadata',
+                    'redirect_uris must use https, or http on localhost, without fragment or credentials'
+                );
             }
         }
 
+        $supportedGrantTypes = $this->getSupportedGrantTypes();
+        $grantTypes = $this->registrationList($registration, 'grant_types', $supportedGrantTypes);
+        if (array_diff($grantTypes, $supportedGrantTypes) !== []) {
+            throw new OAuthException(
+                'invalid_client_metadata',
+                'Unsupported grant_types; supported: ' . implode(', ', $supportedGrantTypes)
+            );
+        }
+        if (!in_array('authorization_code', $grantTypes, true)) {
+            throw new OAuthException('invalid_client_metadata', 'grant_types must include authorization_code');
+        }
+
+        $responseTypes = $this->registrationList($registration, 'response_types', ['code']);
+        if ($responseTypes !== ['code']) {
+            throw new OAuthException('invalid_client_metadata', 'Unsupported response_types; supported: code');
+        }
+
+        $authMethod = $registration['token_endpoint_auth_method'] ?? 'none';
+        if ($authMethod !== 'none') {
+            throw new OAuthException(
+                'invalid_client_metadata',
+                'Unsupported token_endpoint_auth_method; supported: none (public client with PKCE)'
+            );
+        }
+
+        $scope = $registration['scope'] ?? null;
+        if ($scope !== null && !is_string($scope)) {
+            throw new OAuthException('invalid_client_metadata', 'scope must be a space-separated string');
+        }
+        $scopes = trim((string) $scope) === ''
+            ? ($this->defaultScopes !== [] ? $this->defaultScopes : [self::READ_SCOPE])
+            : (preg_split('/\s+/', trim((string) $scope)) ?: []);
+        foreach ($scopes as $item) {
+            if (!in_array($item, $this->allowedScopes, true)) {
+                throw new OAuthException(
+                    'invalid_client_metadata',
+                    'Unsupported scope; supported: ' . implode(' ', $this->allowedScopes)
+                );
+            }
+        }
+        $scope = implode(' ', array_values(array_unique($scopes)));
+
+        $issuedAt = time();
         $clientId = $this->sign([
             'type' => 'client',
             'client_name' => $name,
             'redirect_uris' => $redirectUris,
-            'iat' => time(),
-            'exp' => time() + self::CLIENT_ID_TTL,
+            'iat' => $issuedAt,
+            'exp' => $issuedAt + self::CLIENT_ID_TTL,
         ]);
 
         return [
             'client_id' => $clientId,
+            'client_id_issued_at' => $issuedAt,
             'client_name' => $name,
             'redirect_uris' => $redirectUris,
+            'grant_types' => $grantTypes,
+            'response_types' => $responseTypes,
             'token_endpoint_auth_method' => 'none',
+            'scope' => $scope,
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $registration
+     * @param list<string> $default
+     * @return list<string>
+     */
+    private function registrationList(array $registration, string $field, array $default): array
+    {
+        if (!array_key_exists($field, $registration) || $registration[$field] === null) {
+            return $default;
+        }
+
+        $value = $registration[$field];
+        if (!is_array($value) || $value === [] || !array_is_list($value)) {
+            throw new OAuthException('invalid_client_metadata', $field . ' must be a non-empty array of strings');
+        }
+        foreach ($value as $item) {
+            if (!is_string($item) || $item === '') {
+                throw new OAuthException('invalid_client_metadata', $field . ' must be a non-empty array of strings');
+            }
+        }
+
+        return array_values(array_unique($value));
     }
 
     /**
@@ -109,40 +202,54 @@ final class OAuthService
      */
     public function validateAuthorizationRequest(array $params): array
     {
-        if (($params['response_type'] ?? null) !== 'code') {
-            throw new \InvalidArgumentException('Unsupported response type');
-        }
-
-        $clientId = (string) ($params['client_id'] ?? '');
+        // client_id and redirect_uri first: only after both are verified may an
+        // error be sent back to the client (RFC 6749 §4.1.2.1, no open redirect).
+        $clientId = is_string($params['client_id'] ?? null) ? $params['client_id'] : '';
         $client = $this->decode($clientId, 'client');
-        $redirectUri = (string) ($params['redirect_uri'] ?? '');
-        $state = (string) ($params['state'] ?? '');
-        $challenge = (string) ($params['code_challenge'] ?? '');
-        $challengeMethod = (string) ($params['code_challenge_method'] ?? '');
+        $redirectUri = is_string($params['redirect_uri'] ?? null) ? $params['redirect_uri'] : '';
 
         if (!in_array($redirectUri, $client['redirect_uris'] ?? [], true)
             || !$this->isAllowedRedirectUri($redirectUri)) {
             throw new \InvalidArgumentException('Invalid redirect URI');
         }
 
+        $state = is_string($params['state'] ?? null) ? $params['state'] : '';
+        $fail = function (string $error, string $description) use ($redirectUri, $state): never {
+            throw new OAuthAuthorizationRedirectException(
+                $error,
+                $description,
+                $this->authorizationErrorRedirect($redirectUri, $error, $description, $state)
+            );
+        };
+
+        if (($params['response_type'] ?? null) !== 'code') {
+            $fail('unsupported_response_type', 'Only response_type=code is supported');
+        }
+
         if ($state === '' || strlen($state) > 2048) {
-            throw new \InvalidArgumentException('Invalid state');
+            $fail('invalid_request', 'state is required (at most 2048 characters)');
         }
 
+        $challenge = is_string($params['code_challenge'] ?? null) ? $params['code_challenge'] : '';
+        $challengeMethod = $params['code_challenge_method'] ?? null;
         if ($challengeMethod !== 'S256' || preg_match('/^[A-Za-z0-9_-]{43}$/', $challenge) !== 1) {
-            throw new \InvalidArgumentException('PKCE S256 is required');
+            $fail('invalid_request', 'PKCE with code_challenge_method=S256 is required');
         }
 
-        $scope = trim((string) ($params['scope'] ?? ''));
+        $scope = $params['scope'] ?? '';
+        if (!is_string($scope)) {
+            $fail('invalid_scope', 'scope must be a space-separated string');
+        }
+        $scope = trim($scope);
         $requestedScopes = $scope === ''
             ? $this->defaultScopes
             : (preg_split('/\\s+/', $scope) ?: []);
         if ($requestedScopes === []) {
-            throw new \InvalidArgumentException('At least one scope is required');
+            $fail('invalid_scope', 'At least one scope is required');
         }
-        foreach ($requestedScopes as $scope) {
-            if ($scope === '' || !in_array($scope, $this->allowedScopes, true)) {
-                throw new \InvalidArgumentException('Unsupported scope');
+        foreach ($requestedScopes as $item) {
+            if ($item === '' || !in_array($item, $this->allowedScopes, true)) {
+                $fail('invalid_scope', 'Unsupported scope; supported: ' . implode(' ', $this->allowedScopes));
             }
         }
         // Write access is a superset of read access: the MCP endpoint itself requires mcp:read.
@@ -153,11 +260,15 @@ final class OAuthService
         }
 
         if (isset($params['resource']) && !is_string($params['resource'])) {
-            throw new \InvalidArgumentException('Invalid protected resource');
+            $fail('invalid_target', 'Invalid protected resource');
         }
 
         $resource = trim((string) ($params['resource'] ?? ($this->issuer . '/mcp')));
-        $this->resolveTenantFromResource($resource);
+        try {
+            $this->resolveTenantFromResource($resource);
+        } catch (\InvalidArgumentException) {
+            $fail('invalid_target', 'Invalid protected resource');
+        }
 
         return [
             'response_type' => 'code',
@@ -170,6 +281,41 @@ final class OAuthService
             'scope' => implode(' ', array_values(array_unique($requestedScopes))),
             'resource' => $resource,
         ];
+    }
+
+    /**
+     * Error redirect for an authorization request whose resource could not even
+     * select a tenant (used by the tenant listener). Returns null unless
+     * client_id and redirect_uri match a signed registration, in which case the
+     * caller must answer with a plain 400 instead of redirecting.
+     *
+     * @param array<string, mixed> $params
+     */
+    public function authorizationErrorRedirectFor(array $params, string $error, string $description): ?string
+    {
+        try {
+            $client = $this->decode(is_string($params['client_id'] ?? null) ? $params['client_id'] : '', 'client');
+        } catch (\InvalidArgumentException) {
+            return null;
+        }
+        $redirectUri = is_string($params['redirect_uri'] ?? null) ? $params['redirect_uri'] : '';
+        if (!in_array($redirectUri, $client['redirect_uris'] ?? [], true) || !$this->isAllowedRedirectUri($redirectUri)) {
+            return null;
+        }
+
+        $state = is_string($params['state'] ?? null) ? $params['state'] : '';
+
+        return $this->authorizationErrorRedirect($redirectUri, $error, $description, $state);
+    }
+
+    private function authorizationErrorRedirect(string $redirectUri, string $error, string $description, string $state): string
+    {
+        $query = ['error' => $error, 'error_description' => $description];
+        if ($state !== '' && strlen($state) <= 2048) {
+            $query['state'] = $state;
+        }
+
+        return $this->appendQuery($redirectUri, $query);
     }
 
     /**
@@ -276,6 +422,21 @@ final class OAuthService
         $expectedChallenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
         if (!hash_equals((string) $claims['code_challenge'], $expectedChallenge)) {
             throw new \InvalidArgumentException('Invalid PKCE verifier');
+        }
+
+        if (array_key_exists('resource', $params) && $params['resource'] !== null && $params['resource'] !== '') {
+            // RFC 8707: the code is bound to the tenant it was consented for.
+            try {
+                if (!is_string($params['resource'])) {
+                    throw new \InvalidArgumentException('Invalid protected resource');
+                }
+                $resourceTenant = $this->resolveTenantFromResource($params['resource']);
+            } catch (\InvalidArgumentException) {
+                throw new OAuthException('invalid_grant', 'Invalid protected resource');
+            }
+            if (strcasecmp($resourceTenant, (string) ($claims['tenant'] ?? '')) !== 0) {
+                throw new OAuthException('invalid_grant', 'Authorization code is bound to another tenant');
+            }
         }
 
         $this->consumeAuthorizationCode((string) $claims['jti']);
