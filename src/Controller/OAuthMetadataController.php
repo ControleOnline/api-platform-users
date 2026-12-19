@@ -27,7 +27,8 @@ final class OAuthMetadataController
             'registration_endpoint' => $issuer . '/oauth/register',
             'revocation_endpoint' => $issuer . '/oauth/revoke',
             'response_types_supported' => ['code'],
-            'grant_types_supported' => ['authorization_code'],
+            'grant_types_supported' => $this->oauthService->getSupportedGrantTypes(),
+            'scopes_supported' => $this->oauthService->getSupportedScopes(),
             'code_challenge_methods_supported' => ['S256'],
             'token_endpoint_auth_methods_supported' => ['none'],
             'revocation_endpoint_auth_methods_supported' => ['none'],
@@ -49,7 +50,7 @@ final class OAuthMetadataController
         return new JsonResponse([
             'resource' => $resource,
             'authorization_servers' => [$issuer],
-            'scopes_supported' => ['mcp:read'],
+            'scopes_supported' => $this->oauthService->getSupportedScopes(),
             'bearer_methods_supported' => ['header'],
             'resource_name' => 'ControleOnline MCP',
         ], headers: ['Cache-Control' => 'public, max-age=300']);
