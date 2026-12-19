@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace ControleOnline\Service;
 
 use ControleOnline\Entity\User;
+use ControleOnline\Service\OAuth\OAuthException;
+use ControleOnline\Service\OAuth\OAuthRefreshTokenStoreInterface;
 use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Component\Lock\LockFactory;
 
@@ -12,6 +14,21 @@ final class OAuthService
 {
     private const AUTHORIZATION_CODE_TTL = 120;
     private const ACCESS_TOKEN_TTL = 900;
+    /**
+     * Default refresh token lifetime: 60 days, sliding (every rotation issues a
+     * new token with a fresh lifetime). An MCP connector stays connected while
+     * it is used at least once every 60 days, unless revoked. Override with the
+     * $refreshTokenTtl service argument.
+     */
+    public const DEFAULT_REFRESH_TOKEN_TTL = 5184000;
+    /**
+     * A rotated refresh token presented again within this window is rejected
+     * without revoking the family (parallel refresh race from the same client,
+     * api-platform-mcp#224). After the window, reuse revokes the whole family.
+     */
+    private const REFRESH_REUSE_GRACE_SECONDS = 10;
+    private const READ_SCOPE = 'mcp:read';
+    private const WRITE_SCOPE = 'mcp:write';
     private const CLIENT_ID_TTL = 315360000;
     private string $issuer;
 
@@ -26,6 +43,8 @@ final class OAuthService
         private readonly CacheItemPoolInterface $cache,
         private readonly LockFactory $lockFactory,
         private readonly array $defaultScopes = [],
+        private readonly ?OAuthRefreshTokenStoreInterface $refreshTokenStore = null,
+        private readonly int $refreshTokenTtl = self::DEFAULT_REFRESH_TOKEN_TTL,
     ) {
         $issuer = trim($issuer);
         $this->issuer = rtrim(
@@ -126,6 +145,12 @@ final class OAuthService
                 throw new \InvalidArgumentException('Unsupported scope');
             }
         }
+        // Write access is a superset of read access: the MCP endpoint itself requires mcp:read.
+        if (in_array(self::WRITE_SCOPE, $requestedScopes, true)
+            && !in_array(self::READ_SCOPE, $requestedScopes, true)
+            && in_array(self::READ_SCOPE, $this->allowedScopes, true)) {
+            array_unshift($requestedScopes, self::READ_SCOPE);
+        }
 
         if (isset($params['resource']) && !is_string($params['resource'])) {
             throw new \InvalidArgumentException('Invalid protected resource');
@@ -193,8 +218,40 @@ final class OAuthService
     }
 
     /**
+     * Token endpoint dispatcher (POST /oauth/token).
+     *
      * @param array<string, mixed> $params
-     * @return array{access_token: string, token_type: string, expires_in: int, scope: string}
+     * @return array{access_token: string, token_type: string, expires_in: int, scope: string, refresh_token?: string}
+     */
+    public function exchangeToken(array $params): array
+    {
+        return match ($params['grant_type'] ?? null) {
+            'authorization_code' => $this->exchangeAuthorizationCode($params),
+            'refresh_token' => $this->refreshAccessToken($params),
+            default => throw new OAuthException('unsupported_grant_type'),
+        };
+    }
+
+    public function supportsRefreshTokens(): bool
+    {
+        return $this->refreshTokenStore !== null;
+    }
+
+    /** @return list<string> */
+    public function getSupportedScopes(): array
+    {
+        return array_values($this->allowedScopes);
+    }
+
+    /** @return list<string> */
+    public function getSupportedGrantTypes(): array
+    {
+        return $this->supportsRefreshTokens() ? ['authorization_code', 'refresh_token'] : ['authorization_code'];
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     * @return array{access_token: string, token_type: string, expires_in: int, scope: string, refresh_token?: string}
      */
     public function exchangeAuthorizationCode(array $params): array
     {
@@ -222,26 +279,284 @@ final class OAuthService
         }
 
         $this->consumeAuthorizationCode((string) $claims['jti']);
-        $expiresAt = time() + self::ACCESS_TOKEN_TTL;
-        $accessToken = $this->sign([
+
+        $familyId = null;
+        $refreshToken = null;
+        if ($this->refreshTokenStore !== null) {
+            $familyId = bin2hex(random_bytes(24));
+            $refreshToken = $this->issueRefreshToken($familyId, (string) $claims['tenant']);
+            $now = time();
+            $this->refreshTokenStore->create([
+                'token_hash' => hash('sha256', $refreshToken),
+                'family_id' => $familyId,
+                'user_id' => (int) $claims['sub'],
+                'tenant' => (string) $claims['tenant'],
+                'client_id_hash' => hash('sha256', $clientId),
+                'scope' => (string) $claims['scope'],
+                'created_at' => $now,
+                'expires_at' => $now + $this->refreshTokenTtl,
+            ]);
+        }
+
+        return $this->tokenResponse(
+            (int) $claims['sub'],
+            (string) $claims['tenant'],
+            (string) $claims['scope'],
+            hash('sha256', $clientId),
+            $familyId,
+            $refreshToken
+        );
+    }
+
+    /**
+     * grant_type=refresh_token with rotation on every use and family-wide
+     * revocation when an already rotated token is replayed.
+     *
+     * The refresh token stays bound to the original client, tenant and scopes:
+     * a different client, a different tenant resource, or a broader scope is
+     * rejected and can never switch tenant.
+     *
+     * @param array<string, mixed> $params
+     * @return array{access_token: string, token_type: string, expires_in: int, scope: string, refresh_token: string}
+     */
+    public function refreshAccessToken(array $params): array
+    {
+        if (($params['grant_type'] ?? null) !== 'refresh_token' || $this->refreshTokenStore === null) {
+            throw new OAuthException('unsupported_grant_type');
+        }
+
+        $clientId = (string) ($params['client_id'] ?? '');
+        try {
+            $this->decode($clientId, 'client');
+        } catch (\InvalidArgumentException) {
+            throw new OAuthException('invalid_client', 'Invalid client');
+        }
+
+        $rawToken = (string) ($params['refresh_token'] ?? '');
+        try {
+            $claims = $this->decode($rawToken, 'refresh_token');
+        } catch (\InvalidArgumentException) {
+            throw new OAuthException('invalid_grant', 'Invalid refresh token');
+        }
+
+        $tokenHash = hash('sha256', $rawToken);
+        $record = $this->refreshTokenStore->find($tokenHash);
+        $now = time();
+        if ($record === null
+            || !hash_equals($record['tenant'], (string) ($claims['tenant'] ?? ''))
+            || !hash_equals($record['family_id'], (string) ($claims['fid'] ?? ''))) {
+            throw new OAuthException('invalid_grant', 'Invalid refresh token');
+        }
+
+        if (!hash_equals($record['client_id_hash'], hash('sha256', $clientId))) {
+            // A refresh token presented by another client has leaked: kill the family.
+            $this->revokeFamily($record['family_id'], $now);
+            throw new OAuthException('invalid_grant', 'Refresh token was not issued to this client');
+        }
+
+        if ($record['revoked_at'] !== null || $record['expires_at'] < $now) {
+            throw new OAuthException('invalid_grant', 'Refresh token expired or revoked');
+        }
+
+        if ($record['rotated_at'] !== null) {
+            if ($now - $record['rotated_at'] > self::REFRESH_REUSE_GRACE_SECONDS) {
+                $this->revokeFamily($record['family_id'], $now);
+            }
+
+            throw new OAuthException('invalid_grant', 'Refresh token already used');
+        }
+
+        if (isset($params['resource'])) {
+            try {
+                $resourceTenant = $this->resolveTenantFromResource(is_string($params['resource']) ? $params['resource'] : null);
+            } catch (\InvalidArgumentException) {
+                throw new OAuthException('invalid_grant', 'Invalid protected resource');
+            }
+            if (strcasecmp($resourceTenant, $record['tenant']) !== 0) {
+                throw new OAuthException('invalid_grant', 'Refresh token is bound to another tenant');
+            }
+        }
+
+        $originalScopes = preg_split('/\\s+/', trim($record['scope'])) ?: [];
+        $scope = $record['scope'];
+        $requestedScope = trim((string) ($params['scope'] ?? ''));
+        if ($requestedScope !== '') {
+            $requestedScopes = array_values(array_unique(preg_split('/\\s+/', $requestedScope) ?: []));
+            if (array_diff($requestedScopes, $originalScopes) !== []) {
+                throw new OAuthException('invalid_scope', 'Requested scope exceeds the original grant');
+            }
+            $scope = implode(' ', $requestedScopes);
+        }
+
+        $newRefreshToken = $this->issueRefreshToken($record['family_id'], $record['tenant']);
+        $rotated = $this->refreshTokenStore->rotate($tokenHash, [
+            'token_hash' => hash('sha256', $newRefreshToken),
+            'family_id' => $record['family_id'],
+            'user_id' => $record['user_id'],
+            'tenant' => $record['tenant'],
+            'client_id_hash' => $record['client_id_hash'],
+            // The family keeps the original grant even if this access token was narrowed.
+            'scope' => $record['scope'],
+            'created_at' => $now,
+            'expires_at' => $now + $this->refreshTokenTtl,
+        ], $now);
+        if (!$rotated) {
+            throw new OAuthException('invalid_grant', 'Refresh token already used');
+        }
+
+        return $this->tokenResponse(
+            $record['user_id'],
+            $record['tenant'],
+            $scope,
+            $record['client_id_hash'],
+            $record['family_id'],
+            $newRefreshToken
+        );
+    }
+
+    /**
+     * Tenant claim of a signed refresh token, used to select the tenant
+     * database before the token endpoint runs. Never client-controlled.
+     */
+    public function resolveTenantFromRefreshToken(string $refreshToken): string
+    {
+        $claims = $this->decode($refreshToken, 'refresh_token');
+        $tenant = trim((string) ($claims['tenant'] ?? ''));
+        if ($tenant === '') {
+            throw new \InvalidArgumentException('Invalid refresh token');
+        }
+
+        return $tenant;
+    }
+
+    /**
+     * Revokes a refresh token family presented by the client it was issued to.
+     * Invalid or mismatched tokens are ignored per RFC 7009. Storage failures
+     * propagate so the endpoint can answer 503 instead of claiming success.
+     */
+    public function revokeRefreshToken(string $token, string $clientId): void
+    {
+        if ($this->refreshTokenStore === null) {
+            return;
+        }
+
+        try {
+            $this->decode($clientId, 'client');
+            $claims = $this->decode($token, 'refresh_token');
+        } catch (\InvalidArgumentException) {
+            return;
+        }
+
+        $record = $this->refreshTokenStore->find(hash('sha256', $token));
+        if ($record === null
+            || !hash_equals($record['family_id'], (string) ($claims['fid'] ?? ''))
+            || !hash_equals($record['client_id_hash'], hash('sha256', $clientId))) {
+            return;
+        }
+
+        $this->revokeFamily($record['family_id'], time());
+    }
+
+    /**
+     * RFC 7009 entry point: accepts access or refresh tokens.
+     */
+    public function revokeToken(string $token, string $clientId, ?string $tokenTypeHint = null): void
+    {
+        if ($tokenTypeHint === 'refresh_token') {
+            $this->revokeRefreshToken($token, $clientId);
+            $this->revokeAccessToken($token, $clientId);
+
+            return;
+        }
+
+        $this->revokeAccessToken($token, $clientId);
+        $this->revokeRefreshToken($token, $clientId);
+    }
+
+    /**
+     * Tenant claim of any signed token accepted by /oauth/revoke.
+     */
+    public function resolveTenantFromRevocableToken(string $token): ?string
+    {
+        foreach (['refresh_token', 'access_token'] as $type) {
+            try {
+                $claims = $this->decode($token, $type);
+            } catch (\InvalidArgumentException) {
+                continue;
+            }
+            $tenant = trim((string) ($claims['tenant'] ?? ''));
+
+            return $tenant !== '' ? $tenant : null;
+        }
+
+        return null;
+    }
+
+    private function revokeFamily(string $familyId, int $now): void
+    {
+        $this->refreshTokenStore?->revokeFamily($familyId, $now);
+
+        // Access tokens minted from this family die too (they live at most ACCESS_TOKEN_TTL).
+        $item = $this->cache->getItem($this->revokedFamilyKey($familyId));
+        $item->set(true);
+        $item->expiresAfter(self::ACCESS_TOKEN_TTL);
+        $this->cache->save($item);
+    }
+
+    private function issueRefreshToken(string $familyId, string $tenant): string
+    {
+        $now = time();
+
+        return $this->sign([
+            'type' => 'refresh_token',
+            'iss' => $this->issuer,
+            'tenant' => $tenant,
+            'fid' => $familyId,
+            'jti' => bin2hex(random_bytes(24)),
+            'iat' => $now,
+            'exp' => $now + $this->refreshTokenTtl,
+        ]);
+    }
+
+    /**
+     * @return array{access_token: string, token_type: string, expires_in: int, scope: string, refresh_token?: string}
+     */
+    private function tokenResponse(
+        int $userId,
+        string $tenant,
+        string $scope,
+        string $clientIdHash,
+        ?string $familyId,
+        ?string $refreshToken,
+    ): array {
+        $now = time();
+        $claims = [
             'type' => 'access_token',
             'iss' => $this->issuer,
             'aud' => $this->issuer . '/mcp',
-            'sub' => (int) $claims['sub'],
-            'tenant' => (string) $claims['tenant'],
-            'scope' => (string) $claims['scope'],
-            'client_id_hash' => hash('sha256', $clientId),
+            'sub' => $userId,
+            'tenant' => $tenant,
+            'scope' => $scope,
+            'client_id_hash' => $clientIdHash,
             'jti' => bin2hex(random_bytes(24)),
-            'iat' => time(),
-            'exp' => $expiresAt,
-        ]);
+            'iat' => $now,
+            'exp' => $now + self::ACCESS_TOKEN_TTL,
+        ];
+        if ($familyId !== null) {
+            $claims['fid'] = $familyId;
+        }
 
-        return [
-            'access_token' => $accessToken,
+        $response = [
+            'access_token' => $this->sign($claims),
             'token_type' => 'Bearer',
             'expires_in' => self::ACCESS_TOKEN_TTL,
-            'scope' => (string) $claims['scope'],
+            'scope' => $scope,
         ];
+        if ($refreshToken !== null) {
+            $response['refresh_token'] = $refreshToken;
+        }
+
+        return $response;
     }
 
     /** @return array<string, mixed> */
@@ -260,6 +575,13 @@ final class OAuthService
         $jti = $claims['jti'] ?? null;
         if (!is_string($jti) || preg_match('/^[a-f0-9]{48}$/', $jti) !== 1
             || $this->cache->getItem($this->revokedAccessTokenKey($jti))->isHit()) {
+            throw new \InvalidArgumentException('Invalid access token');
+        }
+
+        $familyId = $claims['fid'] ?? null;
+        if ($familyId !== null
+            && (!is_string($familyId)
+                || $this->cache->getItem($this->revokedFamilyKey($familyId))->isHit())) {
             throw new \InvalidArgumentException('Invalid access token');
         }
 
@@ -438,6 +760,11 @@ final class OAuthService
     private function revokedAccessTokenKey(string $jti): string
     {
         return 'users.oauth.revoked_access_token.' . hash('sha256', $jti);
+    }
+
+    private function revokedFamilyKey(string $familyId): string
+    {
+        return 'users.oauth.revoked_refresh_family.' . hash('sha256', $familyId);
     }
 
     private function isAllowedRedirectUri(string $uri): bool

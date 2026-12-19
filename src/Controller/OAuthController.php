@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ControleOnline\Controller;
 
 use ControleOnline\Entity\User;
+use ControleOnline\Service\OAuth\OAuthException;
 use ControleOnline\Service\OAuthService;
 use ControleOnline\Service\PublicAppUrlResolver;
 use Symfony\Bundle\SecurityBundle\Security;
@@ -85,12 +86,22 @@ final class OAuthController
     {
         try {
             return new JsonResponse(
-                $this->oauthService->exchangeAuthorizationCode($request->getPayload()->all()),
+                $this->oauthService->exchangeToken($request->getPayload()->all()),
                 Response::HTTP_OK,
                 $this->noStoreHeaders()
             );
+        } catch (OAuthException $exception) {
+            $status = $exception->getError() === 'invalid_client'
+                ? Response::HTTP_UNAUTHORIZED
+                : Response::HTTP_BAD_REQUEST;
+
+            return $this->oauthError($exception->getError(), $status);
         } catch (\InvalidArgumentException) {
             return $this->oauthError('invalid_grant', Response::HTTP_BAD_REQUEST);
+        } catch (\Throwable) {
+            // Storage/cache outage must not look like a dead grant: clients keep the
+            // refresh token and retry instead of disconnecting (api-platform-mcp#224).
+            return $this->temporarilyUnavailable();
         }
     }
 
@@ -100,9 +111,23 @@ final class OAuthController
         $params = $request->getPayload()->all();
         $token = is_string($params['token'] ?? null) ? $params['token'] : '';
         $clientId = is_string($params['client_id'] ?? null) ? $params['client_id'] : '';
-        $this->oauthService->revokeAccessToken($token, $clientId);
+        $hint = is_string($params['token_type_hint'] ?? null) ? $params['token_type_hint'] : null;
+        try {
+            $this->oauthService->revokeToken($token, $clientId, $hint);
+        } catch (\Throwable) {
+            return $this->temporarilyUnavailable();
+        }
 
         return new Response('', Response::HTTP_OK, $this->noStoreHeaders());
+    }
+
+    private function temporarilyUnavailable(): JsonResponse
+    {
+        return new JsonResponse(
+            ['error' => 'temporarily_unavailable'],
+            Response::HTTP_SERVICE_UNAVAILABLE,
+            [...$this->noStoreHeaders(), 'Retry-After' => '5']
+        );
     }
 
     private function oauthError(string $error, int $status, ?string $description = null): JsonResponse
