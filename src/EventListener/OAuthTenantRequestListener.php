@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ControleOnline\EventListener;
 
 use ControleOnline\Service\OAuthService;
+use ControleOnline\Service\OAuthTemporarilyUnavailableException;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 
@@ -56,8 +57,10 @@ final class OAuthTenantRequestListener
 
         if ($path === '/oauth/token' && $request->isMethod('POST')) {
             $payload = $request->getPayload()->all();
-            $code = is_string($payload['code'] ?? null) ? $payload['code'] : '';
-            if ($code === '') {
+            $isRefresh = ($payload['grant_type'] ?? null) === 'refresh_token';
+            $grant = $isRefresh ? ($payload['refresh_token'] ?? null) : ($payload['code'] ?? null);
+            $grant = is_string($grant) ? $grant : '';
+            if ($grant === '') {
                 $event->stopPropagation();
                 $event->setResponse(new JsonResponse(['error' => 'invalid_grant'], 400));
 
@@ -65,8 +68,15 @@ final class OAuthTenantRequestListener
             }
 
             try {
-                // Never let the client choose a tenant while exchanging a code.
-                $tenant = $this->oauthService->resolveTenantFromAuthorizationCode($code);
+                // Never let the client choose a tenant: it comes from the signed code or refresh token.
+                $tenant = $isRefresh
+                    ? $this->oauthService->resolveTenantFromRefreshToken($grant)
+                    : $this->oauthService->resolveTenantFromAuthorizationCode($grant);
+            } catch (OAuthTemporarilyUnavailableException) {
+                $event->stopPropagation();
+                $event->setResponse($this->temporarilyUnavailable());
+
+                return;
             } catch (\InvalidArgumentException) {
                 $event->stopPropagation();
                 $event->setResponse(new JsonResponse(['error' => 'invalid_grant'], 400));
@@ -135,6 +145,10 @@ final class OAuthTenantRequestListener
             $request->attributes->set('app-domain', (string) $claims['tenant']);
             $request->attributes->set('oauth_user_id', (int) $claims['sub']);
             $request->attributes->set('oauth_scopes', (string) $claims['scope']);
+        } catch (OAuthTemporarilyUnavailableException) {
+            // A valid token must never get a 401 because the cache hiccuped: clients force a new login on 401.
+            $event->stopPropagation();
+            $event->setResponse($this->temporarilyUnavailable());
         } catch (\InvalidArgumentException) {
             $event->stopPropagation();
             $event->setResponse(new JsonResponse(
@@ -143,6 +157,15 @@ final class OAuthTenantRequestListener
                 ['WWW-Authenticate' => 'Bearer error="invalid_token", resource_metadata="' . $this->resourceMetadataUri($path) . '"']
             ));
         }
+    }
+
+    private function temporarilyUnavailable(): JsonResponse
+    {
+        return new JsonResponse(
+            ['error' => 'temporarily_unavailable'],
+            503,
+            ['Retry-After' => '5', 'Cache-Control' => 'no-store']
+        );
     }
 
     private function resourceMetadataUri(string $path): string
