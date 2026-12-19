@@ -1,18 +1,18 @@
 {
-  "version": "1.0.18",
+  "version": "1.0.19",
   "rc": 1,
-  "branch": "rc/1.0.18-rc.1",
-  "baseMaster": "555cc8e6910cd5582e7d624bc7716a2e0b833d13",
-  "baseTag": "v1.0.17",
+  "branch": "rc/1.0.19-rc.1",
+  "baseMaster": "7f987f47c3cdbb1a8f9acac81a48021cf490c40c",
+  "baseTag": "v1.0.18",
   "tasks": [
-    87
+    90
   ],
   "taskRepository": "ControleOnline/api-platform-users",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-users": "e421cdf660d5d9e124690719a96a65f8cff0dac9"
+    "ControleOnline/api-platform-users": "e975ddbc4183df548eedf10b490b7e5fb439137e"
   },
   "validation": {
-    "rc1": "api-platform-users#87 (api-platform-mcp#230): Origin de terceiros nao escolhe tenant em /oauth/register, /.well-known/oauth-* e /oauth/revoke sem tenant assinado (antes 404 Tenant not found). Delta unico f0e7c06 cherry-picked sobre master. PHPUnit 118 OK (CI PR #88)."
+    "rc1": "api-platform-users#90: retorno OAuth social (/oauth/*/return) nunca responde 500 nem vaza detalhe; Request::get() (removido no Symfony 8) substituido; entrada ausente/malformada -> 400 generico, falha do provider -> 401 generico. Delta unico 023fb5c cherry-picked sobre master. PHPUnit 155 OK (CI PR #91)."
   }
 }
