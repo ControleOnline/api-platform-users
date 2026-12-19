@@ -7,6 +7,7 @@ namespace ControleOnline\EventListener;
 use ControleOnline\Service\OAuthService;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 
 /**
@@ -28,6 +29,15 @@ final class OAuthTenantRequestListener
 
         $request = $event->getRequest();
         $path = $request->getPathInfo();
+
+        // Public OAuth endpoints are served by the API host itself. Browser-based MCP clients send
+        // their own Origin (claude.ai, agent.meta.ai, ...), which DomainService would otherwise pick
+        // as tenant and the database switch would answer 404 "Tenant not found" (users#87).
+        if ($this->isApiHostOAuthEndpoint($request)) {
+            $this->pinApiHostUnlessTenantGiven($request);
+
+            return;
+        }
 
         if ($path === '/oauth/authorize' && in_array($request->getMethod(), ['GET', 'POST'], true)) {
             $params = $request->isMethod('GET') ? $request->query->all() : $request->getPayload()->all();
@@ -96,6 +106,8 @@ final class OAuthTenantRequestListener
             if ($tenant !== null) {
                 $request->headers->set('app-domain', $tenant);
                 $request->attributes->set('app-domain', $tenant);
+            } else {
+                $this->pinApiHostUnlessTenantGiven($request);
             }
 
             return;
@@ -173,6 +185,37 @@ final class OAuthTenantRequestListener
                 ['Retry-After' => '5', 'Cache-Control' => 'no-store']
             ));
         }
+    }
+
+    private function isApiHostOAuthEndpoint(Request $request): bool
+    {
+        $path = $request->getPathInfo();
+        if ($path === '/oauth/register' && $request->isMethod('POST')) {
+            return true;
+        }
+
+        return in_array($request->getMethod(), ['GET', 'HEAD'], true)
+            && preg_match('#^/\.well-known/oauth-(?:authorization-server|protected-resource)(?:/mcp(?:/[^/]+)?)?/?$#', $path) === 1;
+    }
+
+    /**
+     * Resolve the tenant from the API host (same as a request without Origin) unless the caller
+     * explicitly chose one with the App-Domain header; Origin/Referer of third parties never select it.
+     */
+    private function pinApiHostUnlessTenantGiven(Request $request): void
+    {
+        $explicit = trim((string) $request->headers->get('app-domain', ''));
+        if ($explicit !== '' && !in_array(strtolower($explicit), ['undefined', 'null', 'false'], true)) {
+            return;
+        }
+
+        $host = $request->getHttpHost();
+        if ($host === '') {
+            return;
+        }
+
+        $request->headers->set('app-domain', $host);
+        $request->attributes->set('app-domain', $host);
     }
 
     private function resourceMetadataUri(string $path): string

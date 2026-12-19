@@ -10,6 +10,7 @@ use ControleOnline\Controller\OAuthMetadataController;
 use ControleOnline\EventListener\OAuthTenantRequestListener;
 use ControleOnline\Service\DomainService;
 use ControleOnline\Service\OAuthService;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
@@ -399,6 +400,62 @@ final class OAuthServiceTest extends TestCase
             'code' => $callback['code'],
             'code_verifier' => $verifier,
         ])['access_token'];
+    }
+
+    #[DataProvider('apiHostOAuthEndpoints')]
+    public function testForeignOriginNeverSelectsTenantOnPublicOAuthEndpoints(string $method, string $path): void
+    {
+        foreach (['https://agent.meta.ai', 'https://claude.ai'] as $origin) {
+            $request = Request::create('https://api.controleonline.com' . $path, $method, [], [], [], [], '{"redirect_uris":["https://client.example/cb"]}');
+            $request->headers->set('Origin', $origin);
+            $request->headers->set('Referer', $origin . '/connect');
+            $event = new RequestEvent($this->createStub(HttpKernelInterface::class), $request, HttpKernelInterface::MAIN_REQUEST);
+
+            $this->listener()->onKernelRequest($event);
+
+            self::assertSame('api.controleonline.com', $request->headers->get('app-domain'));
+            self::assertSame('api.controleonline.com', $request->attributes->get('app-domain'));
+            self::assertNull($event->getResponse());
+            self::assertFalse($event->isPropagationStopped());
+        }
+    }
+
+    public static function apiHostOAuthEndpoints(): array
+    {
+        return [
+            'register' => ['POST', '/oauth/register'],
+            'authorization server metadata' => ['GET', '/.well-known/oauth-authorization-server'],
+            'protected resource metadata' => ['GET', '/.well-known/oauth-protected-resource'],
+            'tenant protected resource metadata' => ['GET', '/.well-known/oauth-protected-resource/mcp/tenant-a.example'],
+            'revoke unknown token' => ['POST', '/oauth/revoke'],
+        ];
+    }
+
+    public function testExplicitAppDomainIsKeptOnPublicOAuthEndpoints(): void
+    {
+        $request = Request::create('https://api.controleonline.com/oauth/register', 'POST');
+        $request->headers->set('app-domain', 'tenant-a.example');
+        $request->headers->set('Origin', 'https://agent.meta.ai');
+        $event = new RequestEvent($this->createStub(HttpKernelInterface::class), $request, HttpKernelInterface::MAIN_REQUEST);
+
+        $this->listener()->onKernelRequest($event);
+
+        self::assertSame('tenant-a.example', $request->headers->get('app-domain'));
+        self::assertNull($event->getResponse());
+    }
+
+    public function testUnrelatedRoutesStillIgnoreOAuthHostPinning(): void
+    {
+        foreach ([['GET', '/oauth/mercadolivre/return'], ['GET', '/.well-known/openid-configuration'], ['GET', '/people']] as [$method, $path]) {
+            $request = Request::create('https://api.controleonline.com' . $path, $method);
+            $request->headers->set('Origin', 'https://erp.jaguncos.com.br');
+            $event = new RequestEvent($this->createStub(HttpKernelInterface::class), $request, HttpKernelInterface::MAIN_REQUEST);
+
+            $this->listener()->onKernelRequest($event);
+
+            self::assertNull($request->headers->get('app-domain'), $path);
+            self::assertNull($event->getResponse());
+        }
     }
 
     private function listener(): OAuthTenantRequestListener
