@@ -6,8 +6,6 @@ use ControleOnline\Controller\Oauth\DefaultClientController;
 use ControleOnline\Service\DomainService;
 use ControleOnline\Service\UserService;
 use Doctrine\ORM\EntityManagerInterface;
-use Exception;
-use League\OAuth2\Client\Token\AccessToken;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -39,66 +37,23 @@ class DiscordConnectController extends DefaultClientController
     #[Route('/oauth/discord/return', name: 'discord_return', methods: ['GET', 'POST'])]
     public function returnAction(Request $request): JsonResponse
     {
-        try {
-            $token = null;
+        return parent::returnAction($request);
+    }
 
-            if ($request->get('code')) {
-                $token = $this->provider->getAccessToken('authorization_code', [
-                    'code' => $request->get('code')
-                ]);
-            }
+    protected function resolveOwnerIdentity(object $ownerDetails): array
+    {
+        $data = method_exists($ownerDetails, 'toArray') ? $ownerDetails->toArray() : [];
 
-            if ($request->get('access_token')) {
-                $token = new AccessToken([
-                    'access_token' => $request->get('access_token'),
-                ]);
-            }
-
-            if (empty($token)) {
-                throw new Exception('Missing code or access_token');
-            }
-
-            $ownerDetails = $this->provider->getResourceOwner($token);
-
-            $email = method_exists($ownerDetails, 'getEmail') ? $ownerDetails->getEmail() : null;
-            if (!$email) {
-                $data = $ownerDetails->toArray();
-                $email = $data['email'] ?? null;
-            }
-            if (!$email) {
-                throw new Exception('Discord account has no email (scope email required)');
-            }
-
-            $username = method_exists($ownerDetails, 'getUsername')
-                ? $ownerDetails->getUsername()
-                : ($ownerDetails->toArray()['username'] ?? 'Discord User');
-
-            $user = $this->userService->discoveryUser(
-                $email,
-                md5(microtime()),
-                $username,
-                ''
-            );
-
-            $data = $this->userService->getUserSession($user);
-
-            return new JsonResponse([
-                'response' => [
-                    'data'    => $data,
-                    'count'   => 1,
-                    'error'   => '',
-                    'success' => true,
-                ],
-            ]);
-        } catch (Exception $e) {
-            return new JsonResponse([
-                'response' => [
-                    'data'    => [],
-                    'count'   => 0,
-                    'error'   => $e->getMessage(),
-                    'success' => false,
-                ],
-            ]);
+        $email = method_exists($ownerDetails, 'getEmail') ? $ownerDetails->getEmail() : null;
+        if (!$email) {
+            // Discord account without email (scope email required): rejected as invalid credentials
+            $email = $data['email'] ?? null;
         }
+
+        $username = method_exists($ownerDetails, 'getUsername')
+            ? $ownerDetails->getUsername()
+            : ($data['username'] ?? 'Discord User');
+
+        return [$email, $username];
     }
 }
