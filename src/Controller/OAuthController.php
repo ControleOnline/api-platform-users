@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace ControleOnline\Controller;
 
 use ControleOnline\Entity\User;
+use ControleOnline\Service\OAuth\OAuthAuthorizationRedirectException;
 use ControleOnline\Service\OAuth\OAuthException;
 use ControleOnline\Service\OAuthService;
 use ControleOnline\Service\PublicAppUrlResolver;
 use Symfony\Bundle\SecurityBundle\Security;
+use Symfony\Component\HttpFoundation\Exception\JsonException;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -34,6 +36,14 @@ final class OAuthController
                 Response::HTTP_CREATED,
                 $this->noStoreHeaders()
             );
+        } catch (OAuthException $exception) {
+            return $this->oauthError($exception->getError(), Response::HTTP_BAD_REQUEST, $exception->getMessage());
+        } catch (JsonException) {
+            return $this->oauthError(
+                'invalid_client_metadata',
+                Response::HTTP_BAD_REQUEST,
+                'Request body must be a JSON object'
+            );
         } catch (\InvalidArgumentException) {
             return $this->oauthError('invalid_client_metadata', Response::HTTP_BAD_REQUEST);
         }
@@ -44,7 +54,15 @@ final class OAuthController
     {
         try {
             $params = $this->oauthService->validateAuthorizationRequest($request->query->all());
+        } catch (OAuthAuthorizationRedirectException $exception) {
+            // client_id + redirect_uri were verified: report the error to the client (RFC 6749 §4.1.2.1).
+            return new RedirectResponse(
+                $exception->getRedirectUri(),
+                Response::HTTP_FOUND,
+                ['Cache-Control' => 'no-store']
+            );
         } catch (\InvalidArgumentException $exception) {
+            // Unknown client or unregistered redirect_uri: never redirect (open redirect).
             return $this->oauthError(
                 'invalid_request',
                 Response::HTTP_BAD_REQUEST,
@@ -95,7 +113,7 @@ final class OAuthController
                 ? Response::HTTP_UNAUTHORIZED
                 : Response::HTTP_BAD_REQUEST;
 
-            return $this->oauthError($exception->getError(), $status);
+            return $this->oauthError($exception->getError(), $status, $exception->getMessage() !== $exception->getError() ? $exception->getMessage() : null);
         } catch (\InvalidArgumentException) {
             return $this->oauthError('invalid_grant', Response::HTTP_BAD_REQUEST);
         } catch (\Throwable) {
