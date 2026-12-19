@@ -11,7 +11,11 @@ use Symfony\Component\Lock\LockFactory;
 final class OAuthService
 {
     private const AUTHORIZATION_CODE_TTL = 120;
-    private const ACCESS_TOKEN_TTL = 900;
+    private const ACCESS_TOKEN_TTL = 3600;
+    /** Sliding lifetime: every refresh issues a new refresh token valid for this long. */
+    private const REFRESH_TOKEN_TTL = 2592000;
+    /** A rotated refresh token keeps working this long, so parallel refreshes do not lose the session. */
+    private const REFRESH_ROTATION_GRACE = 120;
     private const CLIENT_ID_TTL = 315360000;
     private string $issuer;
 
@@ -194,7 +198,7 @@ final class OAuthService
 
     /**
      * @param array<string, mixed> $params
-     * @return array{access_token: string, token_type: string, expires_in: int, scope: string}
+     * @return array{access_token: string, token_type: string, expires_in: int, scope: string, refresh_token: string}
      */
     public function exchangeAuthorizationCode(array $params): array
     {
@@ -222,26 +226,49 @@ final class OAuthService
         }
 
         $this->consumeAuthorizationCode((string) $claims['jti']);
-        $expiresAt = time() + self::ACCESS_TOKEN_TTL;
-        $accessToken = $this->sign([
-            'type' => 'access_token',
-            'iss' => $this->issuer,
-            'aud' => $this->issuer . '/mcp',
-            'sub' => (int) $claims['sub'],
-            'tenant' => (string) $claims['tenant'],
-            'scope' => (string) $claims['scope'],
-            'client_id_hash' => hash('sha256', $clientId),
-            'jti' => bin2hex(random_bytes(24)),
-            'iat' => time(),
-            'exp' => $expiresAt,
-        ]);
 
-        return [
-            'access_token' => $accessToken,
-            'token_type' => 'Bearer',
-            'expires_in' => self::ACCESS_TOKEN_TTL,
-            'scope' => (string) $claims['scope'],
-        ];
+        return $this->issueTokens((int) $claims['sub'], (string) $claims['tenant'], (string) $claims['scope'], $clientId);
+    }
+
+    /**
+     * grant_type=refresh_token. Rotates the refresh token; the rotated one stays valid for
+     * REFRESH_ROTATION_GRACE seconds so concurrent refreshes of the same client all succeed.
+     *
+     * @param array<string, mixed> $params
+     * @return array{access_token: string, token_type: string, expires_in: int, scope: string, refresh_token: string}
+     */
+    public function refreshAccessToken(array $params): array
+    {
+        if (($params['grant_type'] ?? null) !== 'refresh_token') {
+            throw new \InvalidArgumentException('Unsupported grant type');
+        }
+
+        $clientId = (string) ($params['client_id'] ?? '');
+        $this->decode($clientId, 'client');
+        $claims = $this->decodeRefreshToken((string) ($params['refresh_token'] ?? ''));
+        if (!hash_equals((string) ($claims['client_id_hash'] ?? ''), hash('sha256', $clientId))) {
+            throw new \InvalidArgumentException('Invalid refresh token');
+        }
+
+        $grantedScopes = preg_split('/\\s+/', (string) $claims['scope']) ?: [];
+        $scope = (string) $claims['scope'];
+        $requested = trim((string) ($params['scope'] ?? ''));
+        if ($requested !== '') {
+            $requestedScopes = preg_split('/\\s+/', $requested) ?: [];
+            if (array_diff($requestedScopes, $grantedScopes) !== []) {
+                throw new \InvalidArgumentException('Scope exceeds the original grant');
+            }
+            $scope = implode(' ', array_values(array_unique($requestedScopes)));
+        }
+
+        $this->rotateRefreshToken((string) $claims['jti'], (int) $claims['exp']);
+
+        return $this->issueTokens((int) $claims['sub'], (string) $claims['tenant'], $scope, $clientId);
+    }
+
+    public function resolveTenantFromRefreshToken(string $refreshToken): string
+    {
+        return (string) $this->decodeRefreshToken($refreshToken)['tenant'];
     }
 
     /** @return array<string, mixed> */
@@ -258,8 +285,11 @@ final class OAuthService
         }
 
         $jti = $claims['jti'] ?? null;
-        if (!is_string($jti) || preg_match('/^[a-f0-9]{48}$/', $jti) !== 1
-            || $this->cache->getItem($this->revokedAccessTokenKey($jti))->isHit()) {
+        if (!is_string($jti) || preg_match('/^[a-f0-9]{48}$/', $jti) !== 1) {
+            throw new \InvalidArgumentException('Invalid access token');
+        }
+        $key = $this->revokedAccessTokenKey($jti);
+        if ($this->infra(fn (): bool => $this->cache->getItem($key)->isHit())) {
             throw new \InvalidArgumentException('Invalid access token');
         }
 
@@ -274,8 +304,15 @@ final class OAuthService
     {
         try {
             $client = $this->decode($clientId, 'client');
+        } catch (\InvalidArgumentException) {
+            return;
+        }
+
+        try {
             $claims = $this->decode($token, 'access_token');
         } catch (\InvalidArgumentException) {
+            $this->revokeRefreshToken($token, $clientId);
+
             return;
         }
 
@@ -292,10 +329,7 @@ final class OAuthService
             return;
         }
 
-        $item = $this->cache->getItem($this->revokedAccessTokenKey($jti));
-        $item->set(true);
-        $item->expiresAfter($remainingLifetime);
-        $this->cache->save($item);
+        $this->markRevoked($this->revokedAccessTokenKey($jti), $remainingLifetime);
     }
 
     public function resolveTenantFromAuthorizationCode(string $code): string
@@ -407,6 +441,151 @@ final class OAuthService
         }
 
         return $claims;
+    }
+
+    /**
+     * @return array{access_token: string, token_type: string, expires_in: int, scope: string, refresh_token: string}
+     */
+    private function issueTokens(int $userId, string $tenant, string $scope, string $clientId): array
+    {
+        $now = time();
+        $clientIdHash = hash('sha256', $clientId);
+        $accessToken = $this->sign([
+            'type' => 'access_token',
+            'iss' => $this->issuer,
+            'aud' => $this->issuer . '/mcp',
+            'sub' => $userId,
+            'tenant' => $tenant,
+            'scope' => $scope,
+            'client_id_hash' => $clientIdHash,
+            'jti' => bin2hex(random_bytes(24)),
+            'iat' => $now,
+            'exp' => $now + self::ACCESS_TOKEN_TTL,
+        ]);
+        $refreshToken = $this->sign([
+            'type' => 'refresh_token',
+            'iss' => $this->issuer,
+            'sub' => $userId,
+            'tenant' => $tenant,
+            'scope' => $scope,
+            'client_id_hash' => $clientIdHash,
+            'jti' => bin2hex(random_bytes(24)),
+            'iat' => $now,
+            'exp' => $now + self::REFRESH_TOKEN_TTL,
+        ]);
+
+        return [
+            'access_token' => $accessToken,
+            'token_type' => 'Bearer',
+            'expires_in' => self::ACCESS_TOKEN_TTL,
+            'scope' => $scope,
+            'refresh_token' => $refreshToken,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function decodeRefreshToken(string $token): array
+    {
+        $claims = $this->decode($token, 'refresh_token');
+        if (($claims['iss'] ?? null) !== $this->issuer
+            || !is_int($claims['sub'] ?? null) || $claims['sub'] < 1
+            || !is_string($claims['tenant'] ?? null) || trim($claims['tenant']) === ''
+            || !is_string($claims['scope'] ?? null) || trim($claims['scope']) === ''
+            || !is_string($claims['jti'] ?? null) || preg_match('/^[a-f0-9]{48}$/', $claims['jti']) !== 1) {
+            throw new \InvalidArgumentException('Invalid refresh token');
+        }
+
+        $key = $this->revokedRefreshTokenKey($claims['jti']);
+        if ($this->infra(fn (): bool => $this->cache->getItem($key)->isHit())) {
+            throw new \InvalidArgumentException('Invalid refresh token');
+        }
+
+        return $claims;
+    }
+
+    /**
+     * First use records the rotation time; reuse within the grace window is accepted
+     * (parallel or retried refresh), later reuse is refused (replayed token).
+     */
+    private function rotateRefreshToken(string $jti, int $expiresAt): void
+    {
+        $key = 'users.oauth.refresh_token_rotated.' . hash('sha256', $jti);
+        $rotatedAt = $this->infra(function () use ($key, $expiresAt): int {
+            $lock = $this->lockFactory->createLock($key, 5);
+            $lock->acquire(true);
+            try {
+                $item = $this->cache->getItem($key);
+                if ($item->isHit()) {
+                    return (int) $item->get();
+                }
+
+                $now = time();
+                $item->set($now);
+                $item->expiresAfter(max(1, $expiresAt - $now));
+                $this->cache->save($item);
+
+                return $now;
+            } finally {
+                $lock->release();
+            }
+        });
+
+        if (time() - $rotatedAt > self::REFRESH_ROTATION_GRACE) {
+            throw new \InvalidArgumentException('Refresh token already used');
+        }
+    }
+
+    private function revokeRefreshToken(string $token, string $clientId): void
+    {
+        try {
+            $claims = $this->decode($token, 'refresh_token');
+        } catch (\InvalidArgumentException) {
+            return;
+        }
+
+        $jti = $claims['jti'] ?? null;
+        $clientIdHash = $claims['client_id_hash'] ?? null;
+        $remainingLifetime = (int) ($claims['exp'] ?? 0) - time();
+        if (($claims['iss'] ?? null) !== $this->issuer
+            || !is_string($jti) || preg_match('/^[a-f0-9]{48}$/', $jti) !== 1
+            || !is_string($clientIdHash) || !hash_equals($clientIdHash, hash('sha256', $clientId))
+            || $remainingLifetime < 1) {
+            return;
+        }
+
+        $this->markRevoked($this->revokedRefreshTokenKey($jti), $remainingLifetime);
+    }
+
+    private function markRevoked(string $key, int $lifetime): void
+    {
+        $this->infra(function () use ($key, $lifetime): void {
+            $item = $this->cache->getItem($key);
+            $item->set(true);
+            $item->expiresAfter($lifetime);
+            $this->cache->save($item);
+        });
+    }
+
+    /**
+     * Runs a cache/lock operation; any infrastructure failure becomes a transient error (503),
+     * so a valid token is never answered with 401 or invalid_grant because the cache hiccuped.
+     *
+     * @template T
+     * @param callable(): T $operation
+     * @return T
+     */
+    private function infra(callable $operation): mixed
+    {
+        try {
+            return $operation();
+        } catch (\Throwable $exception) {
+            throw new OAuthTemporarilyUnavailableException('OAuth storage temporarily unavailable', 0, $exception);
+        }
+    }
+
+    private function revokedRefreshTokenKey(string $jti): string
+    {
+        return 'users.oauth.revoked_refresh_token.' . hash('sha256', $jti);
     }
 
     private function consumeAuthorizationCode(string $jti): void

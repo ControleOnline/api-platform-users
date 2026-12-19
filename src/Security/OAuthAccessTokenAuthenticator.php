@@ -6,11 +6,13 @@ namespace ControleOnline\Security;
 
 use ControleOnline\Entity\User;
 use ControleOnline\Service\OAuthService;
+use ControleOnline\Service\OAuthTemporarilyUnavailableException;
 use ControleOnline\Service\PeopleRoleService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
@@ -48,6 +50,8 @@ final class OAuthAccessTokenAuthenticator extends AbstractAuthenticator
 
         try {
             $claims = $this->oauthService->resolveAccessToken($matches[1]);
+        } catch (OAuthTemporarilyUnavailableException $exception) {
+            throw new ServiceUnavailableHttpException(5, 'Temporarily unavailable', $exception);
         } catch (\InvalidArgumentException) {
             throw new CustomUserMessageAuthenticationException('Invalid access token');
         }
@@ -59,7 +63,12 @@ final class OAuthAccessTokenAuthenticator extends AbstractAuthenticator
 
         return new Passport(
             new UserBadge('oauth-user:' . $userId, function () use ($userId): User {
-                $user = $this->entityManager->getRepository(User::class)->find($userId);
+                try {
+                    $user = $this->entityManager->getRepository(User::class)->find($userId);
+                } catch (\Throwable $exception) {
+                    // Database failure with a valid token is transient: 503, never 401.
+                    throw new ServiceUnavailableHttpException(5, 'Temporarily unavailable', $exception);
+                }
                 if (!$user instanceof User
                     || $user->getPeople() === null
                     || !$user->getPeople()->getEnabled()) {
@@ -94,7 +103,7 @@ final class OAuthAccessTokenAuthenticator extends AbstractAuthenticator
         return new JsonResponse(
             ['error' => 'invalid_token'],
             Response::HTTP_UNAUTHORIZED,
-            ['WWW-Authenticate' => 'Bearer error=\"invalid_token\"']
+            ['WWW-Authenticate' => 'Bearer error="invalid_token", resource_metadata="' . $this->oauthService->getIssuer() . '/.well-known/oauth-protected-resource' . rtrim($request->getPathInfo(), '/') . '"']
         );
     }
 }

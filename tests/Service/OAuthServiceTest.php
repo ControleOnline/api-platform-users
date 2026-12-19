@@ -89,7 +89,7 @@ final class OAuthServiceTest extends TestCase
             'code_verifier' => $verifier,
         ]);
         self::assertSame('Bearer', $tokenResponse['token_type']);
-        self::assertSame(900, $tokenResponse['expires_in']);
+        self::assertSame(3600, $tokenResponse['expires_in']);
 
         $claims = $this->oauthService->resolveAccessToken($tokenResponse['access_token']);
         self::assertSame(42, $claims['sub']);
