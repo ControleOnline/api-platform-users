@@ -6,6 +6,7 @@ namespace ControleOnline\EventListener;
 
 use ControleOnline\Service\OAuthService;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 
 /**
@@ -31,18 +32,21 @@ final class OAuthTenantRequestListener
         if ($path === '/oauth/authorize' && in_array($request->getMethod(), ['GET', 'POST'], true)) {
             $params = $request->isMethod('GET') ? $request->query->all() : $request->getPayload()->all();
             $resource = $params['resource'] ?? null;
-            if ($resource !== null && !is_string($resource)) {
-                $event->stopPropagation();
-                $event->setResponse(new JsonResponse(['error' => 'invalid_resource'], 400));
-
-                return;
-            }
-
             try {
+                if ($resource !== null && !is_string($resource)) {
+                    throw new \InvalidArgumentException('Invalid protected resource');
+                }
                 $tenant = $this->oauthService->resolveTenantFromResource($resource);
             } catch (\InvalidArgumentException) {
                 $event->stopPropagation();
-                $event->setResponse(new JsonResponse(['error' => 'invalid_resource'], 400));
+                // Browser GET with a verified client + redirect_uri: send the error back to
+                // the client (RFC 6749 §4.1.2.1 / RFC 8707 invalid_target). Otherwise plain 400.
+                $redirect = $request->isMethod('GET')
+                    ? $this->oauthService->authorizationErrorRedirectFor($params, 'invalid_target', 'Invalid protected resource')
+                    : null;
+                $event->setResponse($redirect !== null
+                    ? new RedirectResponse($redirect, 302, ['Cache-Control' => 'no-store'])
+                    : new JsonResponse(['error' => 'invalid_resource'], 400));
 
                 return;
             }
