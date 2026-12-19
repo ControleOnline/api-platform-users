@@ -56,8 +56,10 @@ final class OAuthTenantRequestListener
 
         if ($path === '/oauth/token' && $request->isMethod('POST')) {
             $payload = $request->getPayload()->all();
-            $code = is_string($payload['code'] ?? null) ? $payload['code'] : '';
-            if ($code === '') {
+            $isRefresh = ($payload['grant_type'] ?? null) === 'refresh_token';
+            $grant = $isRefresh ? ($payload['refresh_token'] ?? '') : ($payload['code'] ?? '');
+            $grant = is_string($grant) ? $grant : '';
+            if ($grant === '') {
                 $event->stopPropagation();
                 $event->setResponse(new JsonResponse(['error' => 'invalid_grant'], 400));
 
@@ -65,8 +67,11 @@ final class OAuthTenantRequestListener
             }
 
             try {
-                // Never let the client choose a tenant while exchanging a code.
-                $tenant = $this->oauthService->resolveTenantFromAuthorizationCode($code);
+                // Never let the client choose a tenant while exchanging a code or refresh token:
+                // the tenant comes from the signed grant, and selects the database to look it up in.
+                $tenant = $isRefresh
+                    ? $this->oauthService->resolveTenantFromRefreshToken($grant)
+                    : $this->oauthService->resolveTenantFromAuthorizationCode($grant);
             } catch (\InvalidArgumentException) {
                 $event->stopPropagation();
                 $event->setResponse(new JsonResponse(['error' => 'invalid_grant'], 400));
@@ -76,6 +81,18 @@ final class OAuthTenantRequestListener
 
             $request->headers->set('app-domain', $tenant);
             $request->attributes->set('app-domain', $tenant);
+
+            return;
+        }
+
+        if ($path === '/oauth/revoke' && $request->isMethod('POST')) {
+            $token = $request->getPayload()->all()['token'] ?? null;
+            // Revocation always answers 200 for unknown tokens; only signed tenants switch the database.
+            $tenant = is_string($token) ? $this->oauthService->resolveTenantFromRevocableToken($token) : null;
+            if ($tenant !== null) {
+                $request->headers->set('app-domain', $tenant);
+                $request->attributes->set('app-domain', $tenant);
+            }
 
             return;
         }
@@ -141,6 +158,15 @@ final class OAuthTenantRequestListener
                 ['error' => 'invalid_token'],
                 401,
                 ['WWW-Authenticate' => 'Bearer error="invalid_token", resource_metadata="' . $this->resourceMetadataUri($path) . '"']
+            ));
+        } catch (\Throwable) {
+            // A valid token must never be reported as invalid because of a transient
+            // cache/storage failure: 401 makes MCP clients drop the connector (#224).
+            $event->stopPropagation();
+            $event->setResponse(new JsonResponse(
+                ['error' => 'temporarily_unavailable'],
+                503,
+                ['Retry-After' => '5', 'Cache-Control' => 'no-store']
             ));
         }
     }
