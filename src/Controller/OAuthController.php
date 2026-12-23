@@ -80,23 +80,6 @@ final class OAuthController
         );
     }
 
-    /**
-     * Compatibility alias for connectors saved with the typo /oauth/autize (api-platform-mcp#223).
-     * Not advertised in metadata; forwards the raw query string untouched.
-     */
-    #[Route('/autize', name: 'users_oauth_authorize_typo_alias', methods: ['GET'])]
-    public function authorizeTypoAlias(Request $request): RedirectResponse
-    {
-        $query = (string) $request->server->get('QUERY_STRING', '');
-        $location = '/oauth/authorize' . ($query !== '' ? '?' . $query : '');
-
-        return new RedirectResponse(
-            $location,
-            Response::HTTP_TEMPORARY_REDIRECT,
-            ['Cache-Control' => 'no-store']
-        );
-    }
-
     #[Route('/authorize', name: 'users_oauth_decision', methods: ['POST'])]
     public function decide(Request $request): JsonResponse
     {
