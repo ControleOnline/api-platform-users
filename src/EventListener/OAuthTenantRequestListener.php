@@ -194,6 +194,10 @@ final class OAuthTenantRequestListener
             return true;
         }
 
+        if ($path === '/oauth/autize' && in_array($request->getMethod(), ['GET', 'HEAD'], true)) {
+            return true;
+        }
+
         return in_array($request->getMethod(), ['GET', 'HEAD'], true)
             && preg_match('#^/\.well-known/oauth-(?:authorization-server|protected-resource)(?:/mcp(?:/[^/]+)?)?/?$#', $path) === 1;
     }
