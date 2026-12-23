@@ -1,18 +1,18 @@
 {
-  "version": "1.0.20",
+  "version": "1.0.21",
   "rc": 1,
-  "branch": "rc/1.0.20-rc.1",
-  "baseMaster": "4ae8149d0b50e8a32e3bcbc66a2ec026a8f57fe4",
-  "baseTag": "v1.0.19",
+  "branch": "rc/1.0.21-rc.1",
+  "baseMaster": "98d66debf1461d0624737561a248cd0249df45b9",
+  "baseTag": "v1.0.20",
   "tasks": [
     95
   ],
   "taskRepository": "ControleOnline/api-platform-users",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-users": "489a8fb199813385c6434ffc40ceee1b90056300"
+    "ControleOnline/api-platform-users": "9271e40b4c3c9075566ee0f5f430e43b05d451e8"
   },
   "validation": {
-    "rc1": "api-platform-users#95 (api-platform-mcp#223): alias de compatibilidade GET /oauth/autize -> 307 /oauth/authorize com a query string intacta, nao anunciado em metadata. Delta unico 4129c60 cherry-picked sobre master. PHPUnit 158 OK (CI PR #96)."
+    "rc1": "api-platform-users#95 (api-platform-mcp#223): revert do alias GET /oauth/autize (decisao do dono: correcao no conector do Muse). Delta unico = revert da task cherry-picked sobre master v1.0.20; comportamento identico a 1.0.19. PHPUnit 155 OK."
   }
 }
