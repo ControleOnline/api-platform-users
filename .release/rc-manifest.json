@@ -1,18 +1,18 @@
 {
-  "version": "1.0.19",
+  "version": "1.0.20",
   "rc": 1,
-  "branch": "rc/1.0.19-rc.1",
-  "baseMaster": "7f987f47c3cdbb1a8f9acac81a48021cf490c40c",
-  "baseTag": "v1.0.18",
+  "branch": "rc/1.0.20-rc.1",
+  "baseMaster": "4ae8149d0b50e8a32e3bcbc66a2ec026a8f57fe4",
+  "baseTag": "v1.0.19",
   "tasks": [
-    90
+    95
   ],
   "taskRepository": "ControleOnline/api-platform-users",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-users": "e975ddbc4183df548eedf10b490b7e5fb439137e"
+    "ControleOnline/api-platform-users": "489a8fb199813385c6434ffc40ceee1b90056300"
   },
   "validation": {
-    "rc1": "api-platform-users#90: retorno OAuth social (/oauth/*/return) nunca responde 500 nem vaza detalhe; Request::get() (removido no Symfony 8) substituido; entrada ausente/malformada -> 400 generico, falha do provider -> 401 generico. Delta unico 023fb5c cherry-picked sobre master. PHPUnit 155 OK (CI PR #91)."
+    "rc1": "api-platform-users#95 (api-platform-mcp#223): alias de compatibilidade GET /oauth/autize -> 307 /oauth/authorize com a query string intacta, nao anunciado em metadata. Delta unico 4129c60 cherry-picked sobre master. PHPUnit 158 OK (CI PR #96)."
   }
 }
