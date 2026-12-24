@@ -1,18 +1,18 @@
 {
-  "version": "1.0.21",
+  "version": "1.0.17",
   "rc": 1,
-  "branch": "rc/1.0.21-rc.1",
-  "baseMaster": "98d66debf1461d0624737561a248cd0249df45b9",
-  "baseTag": "v1.0.20",
+  "branch": "rc/1.0.17-rc.1",
+  "baseMaster": "a87fc9f65e40cb5502e41d82e999ebe06cac40fc",
+  "baseTag": "v1.0.16",
   "tasks": [
-    95
+    230
   ],
-  "taskRepository": "ControleOnline/api-platform-users",
+  "taskRepository": "ControleOnline/api-platform-mcp",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-users": "9271e40b4c3c9075566ee0f5f430e43b05d451e8"
+    "ControleOnline/api-platform-users": "26dfbc2a8d628a6402da3fd3028246182d517c2f"
   },
   "validation": {
-    "rc1": "api-platform-users#95 (api-platform-mcp#223): revert do alias GET /oauth/autize (decisao do dono: correcao no conector do Muse). Delta unico = revert da task cherry-picked sobre master v1.0.20; comportamento identico a 1.0.19. PHPUnit 155 OK."
+    "rc1": "api-platform-mcp#230: hotfix do boot do container (OAuthAuthorizationRedirectException excluída do autoregistro de services) sobre a 1.0.16. Delta único 5171e2a cherry-picked sobre master. PHPUnit 111 OK; bin/console about do api-community verificado localmente."
   }
 }
