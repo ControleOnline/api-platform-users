@@ -5,7 +5,8 @@ services:
         public: true
     ControleOnline\:
         resource: '../../src/*'
-        exclude: '../../src/{DependencyInjection,Entity,Resource,Migrations,Library,Message,Tests,Kernel.php,Service/OAuth/OAuthException.php,Service/OAuth/OAuthAuthorizationRedirectException.php}'
+        exclude: '../../src/{DependencyInjection,Entity,Resource,Migrations,Library,Message,Tests,Kernel.php,Service/OAuth/OAuthException.php,Service/OAuth/OAuthAuthorizationRedirectException.php,Service/OAuth/OAuthTokenCodec.php,Service/OAuth/OAuthRedirectUri.php,Service/OAuth/OAuthAccessTokenService.php,Service/OAuth/OAuthAuthorizationCodeGuard.php,Service/OAuth/OAuthClientRegistrationService.php,Service/OAuth/OAuthProtectedResource.php,Service/OAuth/OAuthRefreshTokenService.php}'
+        # OAuthService builds its Service/OAuth collaborators itself (scalar secret/issuer arguments), api-platform-mcp#230.
     ControleOnline\Repository\:
         resource: '../../src/Repository'
         tags: ['doctrine.repository_service']
