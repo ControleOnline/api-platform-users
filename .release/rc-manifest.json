@@ -1,15 +1,25 @@
 {
-  "version": "1.0.14",
+  "version": "1.0.22",
   "rc": 1,
-  "branch": "rc/1.0.14-rc.1",
-  "baseMaster": "60a2cbae131f50b4b28f7484cef8dd750aef4b71",
-  "baseTag": "v1.0.13",
+  "branch": "rc/1.0.22-rc.1",
+  "baseMaster": "b6778dfd3c9b9fa2b576bb44ca61e3d749d1fb99",
+  "baseTag": "v1.0.21",
   "tasks": [
-    71
+    230
   ],
-  "taskRepository": "ControleOnline/api-platform-users",
+  "taskRepository": "ControleOnline/api-platform-mcp",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-users": "a61b063f5d738c018f047ae8b5a141adbd97e3df"
+    "ControleOnline/api-platform-users": "cfcaa014adb1fa4a72138d27dc60a2bfecee0fdd"
+  },
+  "integration": [
+    {
+      "task": 230,
+      "source": "dev cherry-pick -x d264b30",
+      "result": "cfcaa014adb1fa4a72138d27dc60a2bfecee0fdd"
+    }
+  ],
+  "validation": {
+    "rc1": "QA-fix de api-platform-mcp#230: OAuthService dividido abaixo de 500 linhas (d264b30, PR #100 em dev). Master + cherry-pick -x só do commit da task; o chore 5b4723c (actions/manifest de dev) ficou fora."
   }
 }

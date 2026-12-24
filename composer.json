@@ -30,6 +30,7 @@
         "phpunit/phpunit": "^12.1",
         "controleonline/people": "1.0.2",
         "doctrine/orm": "^3.7",
-        "doctrine/doctrine-bundle": "^3.3"
+        "doctrine/doctrine-bundle": "^3.3",
+        "league/oauth2-client": "^2.7"
     }
 }

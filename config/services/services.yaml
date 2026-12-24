@@ -5,7 +5,8 @@ services:
         public: true
     ControleOnline\:
         resource: '../../src/*'
-        exclude: '../../src/{DependencyInjection,Entity,Resource,Migrations,Library,Message,Tests,Kernel.php}'
+        exclude: '../../src/{DependencyInjection,Entity,Resource,Migrations,Library,Message,Tests,Kernel.php,Service/OAuth/OAuthException.php,Service/OAuth/OAuthAuthorizationRedirectException.php,Service/OAuth/OAuthTokenCodec.php,Service/OAuth/OAuthRedirectUri.php,Service/OAuth/OAuthAccessTokenService.php,Service/OAuth/OAuthAuthorizationCodeGuard.php,Service/OAuth/OAuthClientRegistrationService.php,Service/OAuth/OAuthProtectedResource.php,Service/OAuth/OAuthRefreshTokenService.php}'
+        # OAuthService builds its Service/OAuth collaborators itself (scalar secret/issuer arguments), api-platform-mcp#230.
     ControleOnline\Repository\:
         resource: '../../src/Repository'
         tags: ['doctrine.repository_service']
@@ -21,10 +22,14 @@ services:
         arguments:
             $secret: '%kernel.secret%'
             $issuer: '%env(APP_DOMAIN)%'
-            $allowedScopes: ['mcp:read']
+            # mcp:write is opt-in: granted only when the client requests it and the user consents.
+            $allowedScopes: ['mcp:read', 'mcp:write']
             $cache: '@cache.app'
             $lockFactory: '@lock.factory'
             $defaultScopes: ['mcp:read']
+            $refreshTokenStore: '@ControleOnline\Service\OAuth\DbalOAuthRefreshTokenStore'
+            # 60 days, sliding on each rotation (api-platform-mcp#230).
+            $refreshTokenTtl: 5184000
     ControleOnline\EventListener\OAuthTenantRequestListener:
         tags:
             # MultiTenancy's DatabaseSwitchListener runs at priority 512.

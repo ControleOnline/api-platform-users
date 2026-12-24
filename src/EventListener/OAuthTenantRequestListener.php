@@ -6,6 +6,8 @@ namespace ControleOnline\EventListener;
 
 use ControleOnline\Service\OAuthService;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\RedirectResponse;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 
 /**
@@ -28,21 +30,33 @@ final class OAuthTenantRequestListener
         $request = $event->getRequest();
         $path = $request->getPathInfo();
 
+        // Public OAuth endpoints are served by the API host itself. Browser-based MCP clients send
+        // their own Origin (claude.ai, agent.meta.ai, ...), which DomainService would otherwise pick
+        // as tenant and the database switch would answer 404 "Tenant not found" (users#87).
+        if ($this->isApiHostOAuthEndpoint($request)) {
+            $this->pinApiHostUnlessTenantGiven($request);
+
+            return;
+        }
+
         if ($path === '/oauth/authorize' && in_array($request->getMethod(), ['GET', 'POST'], true)) {
             $params = $request->isMethod('GET') ? $request->query->all() : $request->getPayload()->all();
             $resource = $params['resource'] ?? null;
-            if ($resource !== null && !is_string($resource)) {
-                $event->stopPropagation();
-                $event->setResponse(new JsonResponse(['error' => 'invalid_resource'], 400));
-
-                return;
-            }
-
             try {
+                if ($resource !== null && !is_string($resource)) {
+                    throw new \InvalidArgumentException('Invalid protected resource');
+                }
                 $tenant = $this->oauthService->resolveTenantFromResource($resource);
             } catch (\InvalidArgumentException) {
                 $event->stopPropagation();
-                $event->setResponse(new JsonResponse(['error' => 'invalid_resource'], 400));
+                // Browser GET with a verified client + redirect_uri: send the error back to
+                // the client (RFC 6749 §4.1.2.1 / RFC 8707 invalid_target). Otherwise plain 400.
+                $redirect = $request->isMethod('GET')
+                    ? $this->oauthService->authorizationErrorRedirectFor($params, 'invalid_target', 'Invalid protected resource')
+                    : null;
+                $event->setResponse($redirect !== null
+                    ? new RedirectResponse($redirect, 302, ['Cache-Control' => 'no-store'])
+                    : new JsonResponse(['error' => 'invalid_resource'], 400));
 
                 return;
             }
@@ -56,8 +70,10 @@ final class OAuthTenantRequestListener
 
         if ($path === '/oauth/token' && $request->isMethod('POST')) {
             $payload = $request->getPayload()->all();
-            $code = is_string($payload['code'] ?? null) ? $payload['code'] : '';
-            if ($code === '') {
+            $isRefresh = ($payload['grant_type'] ?? null) === 'refresh_token';
+            $grant = $isRefresh ? ($payload['refresh_token'] ?? '') : ($payload['code'] ?? '');
+            $grant = is_string($grant) ? $grant : '';
+            if ($grant === '') {
                 $event->stopPropagation();
                 $event->setResponse(new JsonResponse(['error' => 'invalid_grant'], 400));
 
@@ -65,8 +81,11 @@ final class OAuthTenantRequestListener
             }
 
             try {
-                // Never let the client choose a tenant while exchanging a code.
-                $tenant = $this->oauthService->resolveTenantFromAuthorizationCode($code);
+                // Never let the client choose a tenant while exchanging a code or refresh token:
+                // the tenant comes from the signed grant, and selects the database to look it up in.
+                $tenant = $isRefresh
+                    ? $this->oauthService->resolveTenantFromRefreshToken($grant)
+                    : $this->oauthService->resolveTenantFromAuthorizationCode($grant);
             } catch (\InvalidArgumentException) {
                 $event->stopPropagation();
                 $event->setResponse(new JsonResponse(['error' => 'invalid_grant'], 400));
@@ -76,6 +95,20 @@ final class OAuthTenantRequestListener
 
             $request->headers->set('app-domain', $tenant);
             $request->attributes->set('app-domain', $tenant);
+
+            return;
+        }
+
+        if ($path === '/oauth/revoke' && $request->isMethod('POST')) {
+            $token = $request->getPayload()->all()['token'] ?? null;
+            // Revocation always answers 200 for unknown tokens; only signed tenants switch the database.
+            $tenant = is_string($token) ? $this->oauthService->resolveTenantFromRevocableToken($token) : null;
+            if ($tenant !== null) {
+                $request->headers->set('app-domain', $tenant);
+                $request->attributes->set('app-domain', $tenant);
+            } else {
+                $this->pinApiHostUnlessTenantGiven($request);
+            }
 
             return;
         }
@@ -142,7 +175,47 @@ final class OAuthTenantRequestListener
                 401,
                 ['WWW-Authenticate' => 'Bearer error="invalid_token", resource_metadata="' . $this->resourceMetadataUri($path) . '"']
             ));
+        } catch (\Throwable) {
+            // A valid token must never be reported as invalid because of a transient
+            // cache/storage failure: 401 makes MCP clients drop the connector (#224).
+            $event->stopPropagation();
+            $event->setResponse(new JsonResponse(
+                ['error' => 'temporarily_unavailable'],
+                503,
+                ['Retry-After' => '5', 'Cache-Control' => 'no-store']
+            ));
         }
+    }
+
+    private function isApiHostOAuthEndpoint(Request $request): bool
+    {
+        $path = $request->getPathInfo();
+        if ($path === '/oauth/register' && $request->isMethod('POST')) {
+            return true;
+        }
+
+        return in_array($request->getMethod(), ['GET', 'HEAD'], true)
+            && preg_match('#^/\.well-known/oauth-(?:authorization-server|protected-resource)(?:/mcp(?:/[^/]+)?)?/?$#', $path) === 1;
+    }
+
+    /**
+     * Resolve the tenant from the API host (same as a request without Origin) unless the caller
+     * explicitly chose one with the App-Domain header; Origin/Referer of third parties never select it.
+     */
+    private function pinApiHostUnlessTenantGiven(Request $request): void
+    {
+        $explicit = trim((string) $request->headers->get('app-domain', ''));
+        if ($explicit !== '' && !in_array(strtolower($explicit), ['undefined', 'null', 'false'], true)) {
+            return;
+        }
+
+        $host = $request->getHttpHost();
+        if ($host === '') {
+            return;
+        }
+
+        $request->headers->set('app-domain', $host);
+        $request->attributes->set('app-domain', $host);
     }
 
     private function resourceMetadataUri(string $path): string
