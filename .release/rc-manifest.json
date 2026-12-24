@@ -1,18 +1,25 @@
 {
-  "version": "1.0.21",
+  "version": "1.0.22",
   "rc": 1,
-  "branch": "rc/1.0.21-rc.1",
-  "baseMaster": "98d66debf1461d0624737561a248cd0249df45b9",
-  "baseTag": "v1.0.20",
+  "branch": "rc/1.0.22-rc.1",
+  "baseMaster": "b6778dfd3c9b9fa2b576bb44ca61e3d749d1fb99",
+  "baseTag": "v1.0.21",
   "tasks": [
-    95
+    230
   ],
-  "taskRepository": "ControleOnline/api-platform-users",
+  "taskRepository": "ControleOnline/api-platform-mcp",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-users": "9271e40b4c3c9075566ee0f5f430e43b05d451e8"
+    "ControleOnline/api-platform-users": "cfcaa014adb1fa4a72138d27dc60a2bfecee0fdd"
   },
+  "integration": [
+    {
+      "task": 230,
+      "source": "dev cherry-pick -x d264b30",
+      "result": "cfcaa014adb1fa4a72138d27dc60a2bfecee0fdd"
+    }
+  ],
   "validation": {
-    "rc1": "api-platform-users#95 (api-platform-mcp#223): revert do alias GET /oauth/autize (decisao do dono: correcao no conector do Muse). Delta unico = revert da task cherry-picked sobre master v1.0.20; comportamento identico a 1.0.19. PHPUnit 155 OK."
+    "rc1": "QA-fix de api-platform-mcp#230: OAuthService dividido abaixo de 500 linhas (d264b30, PR #100 em dev). Master + cherry-pick -x só do commit da task; o chore 5b4723c (actions/manifest de dev) ficou fora."
   }
 }
