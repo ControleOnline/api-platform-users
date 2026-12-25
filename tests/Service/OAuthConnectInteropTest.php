@@ -22,8 +22,7 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\InMemoryStore;
 
-// InMemoryRefreshTokenStore lives next to the refresh token tests.
-require_once __DIR__ . '/OAuthRefreshTokenTest.php';
+require_once __DIR__ . '/../Support/InMemoryRefreshTokenStore.php';
 
 /**
  * Hosted MCP connectors (Claude, ChatGPT, Muse) interoperability:
