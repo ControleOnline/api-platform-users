@@ -19,6 +19,21 @@ final class OAuthProtectedResource
     ) {
     }
 
+    /**
+     * RFC 9728 metadata path for a protected resource path: `/mcp[/<tenant>]`
+     * keeps its suffix, anything else maps to the bare well-known document.
+     * Shared by every 401/403 `WWW-Authenticate` header (api-platform-users#78).
+     */
+    public static function metadataPath(string $resourcePath): string
+    {
+        $metadataPath = '/.well-known/oauth-protected-resource';
+        if (preg_match('#^/mcp(?:/[^/]+)?/?$#', $resourcePath) === 1) {
+            $metadataPath .= rtrim($resourcePath, '/');
+        }
+
+        return $metadataPath;
+    }
+
     public function getIssuer(): string
     {
         // API host from DomainService (request / main domain); configured issuer is fallback only.

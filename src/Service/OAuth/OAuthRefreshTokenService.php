@@ -15,9 +15,11 @@ use Psr\Cache\CacheItemPoolInterface;
 final class OAuthRefreshTokenService
 {
     /**
-     * A rotated refresh token presented again within this window is rejected
-     * without revoking the family (parallel refresh race from the same client,
-     * api-platform-mcp#224). After the window, reuse revokes the whole family.
+     * A rotated refresh token presented again by the same client within this
+     * window stays valid and is answered with fresh tokens of the same family
+     * (parallel refresh race, api-platform-mcp#224 / api-platform-users#78):
+     * answering invalid_grant would make MCP clients drop the connector.
+     * After the window, reuse revokes the whole family.
      */
     private const REFRESH_REUSE_GRACE_SECONDS = 10;
 
@@ -97,7 +99,7 @@ final class OAuthRefreshTokenService
         $scope = $this->narrowedScope($params, $record['scope']);
 
         $newRefreshToken = $this->issue($record['family_id'], $record['tenant']);
-        $rotated = $this->store->rotate($tokenHash, [
+        $newRecord = [
             'token_hash' => hash('sha256', $newRefreshToken),
             'family_id' => $record['family_id'],
             'user_id' => $record['user_id'],
@@ -107,9 +109,19 @@ final class OAuthRefreshTokenService
             'scope' => $record['scope'],
             'created_at' => $now,
             'expires_at' => $now + $this->refreshTokenTtl,
-        ], $now);
-        if (!$rotated) {
-            throw new OAuthException('invalid_grant', 'Refresh token already used');
+        ];
+        if ($record['rotated_at'] !== null) {
+            // Grace-window replay (checked in assertUsable): only the successor hash
+            // is stored, so answer with a sibling token of the same family instead.
+            $this->store->create($newRecord);
+        } elseif (!$this->store->rotate($tokenHash, $newRecord, $now)) {
+            // A concurrent refresh rotated (or revoked) this token between find() and
+            // rotate(). Re-read it: a fresh rotation is the parallel race and gets a sibling.
+            $current = $this->store->find($tokenHash);
+            if ($current === null || !$this->isGraceReplay($current, $now)) {
+                throw new OAuthException('invalid_grant', 'Refresh token already used');
+            }
+            $this->store->create($newRecord);
         }
 
         return $this->accessTokens->tokenResponse(
@@ -159,13 +171,19 @@ final class OAuthRefreshTokenService
             throw new OAuthException('invalid_grant', 'Refresh token expired or revoked');
         }
 
-        if ($record['rotated_at'] !== null) {
-            if ($now - $record['rotated_at'] > self::REFRESH_REUSE_GRACE_SECONDS) {
-                $this->revokeFamily($record['family_id'], $now);
-            }
-
+        if ($record['rotated_at'] !== null && !$this->isGraceReplay($record, $now)) {
+            // Replay outside the grace window: treat as stolen and kill the family.
+            $this->revokeFamily($record['family_id'], $now);
             throw new OAuthException('invalid_grant', 'Refresh token already used');
         }
+    }
+
+    /** @param array<string, mixed> $record */
+    private function isGraceReplay(array $record, int $now): bool
+    {
+        return $record['revoked_at'] === null
+            && $record['rotated_at'] !== null
+            && $now - $record['rotated_at'] <= self::REFRESH_REUSE_GRACE_SECONDS;
     }
 
     /** @param array<string, mixed> $params */

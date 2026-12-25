@@ -16,6 +16,7 @@ use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Store\InMemoryStore;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
+use Symfony\Component\Security\Core\Exception\CustomUserMessageAuthenticationException;
 
 final class OAuthAccessTokenAuthenticatorTest extends TestCase
 {
@@ -57,5 +58,23 @@ final class OAuthAccessTokenAuthenticatorTest extends TestCase
 
         self::assertFalse($authenticator->supports($otherPath));
         self::assertFalse($authenticator->supports($missingBearer));
+    }
+
+    public function testFailureSendsWellFormedWwwAuthenticateWithResourceMetadata(): void
+    {
+        $request = Request::create('/mcp/app.controleonline.com', 'POST', [], [], [], ['HTTP_AUTHORIZATION' => 'Bearer signed-token']);
+
+        $response = $this->authenticator()->onAuthenticationFailure(
+            $request,
+            new CustomUserMessageAuthenticationException('Invalid access token')
+        );
+
+        self::assertSame(401, $response->getStatusCode());
+        $header = (string) $response->headers->get('WWW-Authenticate');
+        self::assertStringNotContainsString('\\', $header);
+        self::assertMatchesRegularExpression(
+            '#^Bearer error="invalid_token", resource_metadata="https?://[^"]+/\.well-known/oauth-protected-resource/mcp/app\.controleonline\.com"$#',
+            $header
+        );
     }
 }
