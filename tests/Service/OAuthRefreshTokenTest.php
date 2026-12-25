@@ -6,12 +6,8 @@ namespace ControleOnline\Tests\Service;
 
 use ControleOnline\Controller\OAuthController;
 use ControleOnline\Controller\OAuthMetadataController;
-use ControleOnline\Entity\People;
-use ControleOnline\Entity\User;
 use ControleOnline\EventListener\OAuthTenantRequestListener;
-use ControleOnline\Service\DomainService;
 use ControleOnline\Service\OAuth\OAuthException;
-use ControleOnline\Service\OAuth\OAuthRefreshTokenStoreInterface;
 use ControleOnline\Service\OAuthService;
 use ControleOnline\Service\PublicAppUrlResolver;
 use PHPUnit\Framework\TestCase;
@@ -21,8 +17,9 @@ use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
-use Symfony\Component\Lock\LockFactory;
-use Symfony\Component\Lock\Store\InMemoryStore;
+
+require_once __DIR__ . '/../Support/InMemoryRefreshTokenStore.php';
+require_once __DIR__ . '/../Support/OAuthRefreshTokenFixtures.php';
 
 /**
  * Durable MCP OAuth: refresh_token grant, rotation, reuse detection and
@@ -30,10 +27,10 @@ use Symfony\Component\Lock\Store\InMemoryStore;
  */
 final class OAuthRefreshTokenTest extends TestCase
 {
+    use OAuthRefreshTokenFixtures;
+
     private InMemoryRefreshTokenStore $store;
     private ArrayAdapter $cache;
-    private OAuthService $oauthService;
-    private string $authorizedTenant = 'tenant-a.example';
 
     protected function setUp(): void
     {
@@ -390,95 +387,6 @@ final class OAuthRefreshTokenTest extends TestCase
         self::assertSame(['authorization_code'], $legacy->getSupportedGrantTypes());
     }
 
-    /**
-     * @param list<string> $allowedScopes
-     */
-    private function service(array $allowedScopes, ?OAuthRefreshTokenStoreInterface $store, CacheItemPoolInterface $cache): OAuthService
-    {
-        $domainService = $this->createStub(DomainService::class);
-        $domainService->method('getDomain')->willReturnCallback(fn (): string => $this->authorizedTenant);
-        $domainService->method('getMainDomain')->willReturn('api.controleonline.com');
-
-        return new OAuthService(
-            'unit-test-oauth-signing-secret',
-            'api.controleonline.com',
-            $allowedScopes,
-            $domainService,
-            $cache,
-            new LockFactory(new InMemoryStore()),
-            ['mcp:read'],
-            $store,
-        );
-    }
-
-    /**
-     * @param array<string, string> $extra
-     * @return array{client_id: string, tokens: array<string, mixed>}
-     */
-    private function connect(array $extra, ?OAuthService $service = null): array
-    {
-        $service ??= $this->oauthService;
-        $client = $service->registerClient([
-            'client_name' => 'Claude',
-            'redirect_uris' => ['https://claude.ai/api/mcp/auth_callback'],
-        ]);
-        $verifier = bin2hex(random_bytes(24));
-        $authorization = $service->authorize($this->activeUser(42), [
-            ...$this->authorizationParams($client, $verifier, $extra),
-            'decision' => 'approve',
-        ]);
-        parse_str((string) parse_url($authorization['redirect_to'], PHP_URL_QUERY), $callback);
-
-        $tokens = $service->exchangeToken([
-            'grant_type' => 'authorization_code',
-            'client_id' => $client['client_id'],
-            'redirect_uri' => $client['redirect_uris'][0],
-            'code' => $callback['code'],
-            'code_verifier' => $verifier,
-        ]);
-
-        return ['client_id' => $client['client_id'], 'tokens' => $tokens];
-    }
-
-    /**
-     * @param array{client_id: string, redirect_uris: list<string>} $client
-     * @param array<string, string> $extra
-     * @return array<string, string>
-     */
-    private function authorizationParams(array $client, string $verifier, array $extra): array
-    {
-        return [
-            'response_type' => 'code',
-            'client_id' => $client['client_id'],
-            'redirect_uri' => $client['redirect_uris'][0],
-            'resource' => 'https://api.controleonline.com/mcp/tenant-a.example',
-            'state' => bin2hex(random_bytes(8)),
-            'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '='),
-            'code_challenge_method' => 'S256',
-            ...$extra,
-        ];
-    }
-
-    /** @return array<string, mixed> */
-    private function refresh(string $clientId, string $refreshToken, ?OAuthService $service = null): array
-    {
-        return ($service ?? $this->oauthService)->exchangeToken([
-            'grant_type' => 'refresh_token',
-            'client_id' => $clientId,
-            'refresh_token' => $refreshToken,
-        ]);
-    }
-
-    private function assertGrantRejected(callable $operation): void
-    {
-        try {
-            $operation();
-            self::fail('Expected invalid_grant');
-        } catch (OAuthException $exception) {
-            self::assertSame('invalid_grant', $exception->getError());
-        }
-    }
-
     private function controller(OAuthService $service): OAuthController
     {
         return new OAuthController(
@@ -486,69 +394,5 @@ final class OAuthRefreshTokenTest extends TestCase
             $this->createStub(PublicAppUrlResolver::class),
             $this->createStub(Security::class),
         );
-    }
-
-    private function activeUser(int $id): User
-    {
-        $user = new User();
-        (new \ReflectionProperty(User::class, 'id'))->setValue($user, $id);
-        $user->setPeople((new People())->setEnabled(1));
-
-        return $user;
-    }
-}
-
-final class InMemoryRefreshTokenStore implements OAuthRefreshTokenStoreInterface
-{
-    /** @var array<string, array<string, mixed>> */
-    public array $records = [];
-    public ?\Throwable $failWith = null;
-    /** Runs at the start of rotate() to simulate a concurrent request winning the race. */
-    public ?\Closure $beforeRotate = null;
-
-    public function create(array $record): void
-    {
-        $this->guard();
-        $this->records[$record['token_hash']] = [...$record, 'rotated_at' => null, 'revoked_at' => null];
-    }
-
-    public function find(string $tokenHash): ?array
-    {
-        $this->guard();
-
-        return $this->records[$tokenHash] ?? null;
-    }
-
-    public function rotate(string $oldTokenHash, array $newRecord, int $now): bool
-    {
-        $this->guard();
-        if ($this->beforeRotate !== null) {
-            ($this->beforeRotate)();
-        }
-        $old = $this->records[$oldTokenHash] ?? null;
-        if ($old === null || $old['rotated_at'] !== null || $old['revoked_at'] !== null) {
-            return false;
-        }
-        $this->records[$oldTokenHash]['rotated_at'] = $now;
-        $this->records[$newRecord['token_hash']] = [...$newRecord, 'rotated_at' => null, 'revoked_at' => null];
-
-        return true;
-    }
-
-    public function revokeFamily(string $familyId, int $now): void
-    {
-        $this->guard();
-        foreach ($this->records as $hash => $record) {
-            if ($record['family_id'] === $familyId && $record['revoked_at'] === null) {
-                $this->records[$hash]['revoked_at'] = $now;
-            }
-        }
-    }
-
-    private function guard(): void
-    {
-        if ($this->failWith !== null) {
-            throw $this->failWith;
-        }
     }
 }
