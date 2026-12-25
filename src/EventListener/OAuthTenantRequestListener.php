@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ControleOnline\EventListener;
 
+use ControleOnline\Service\OAuth\OAuthProtectedResource;
 use ControleOnline\Service\OAuthService;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -220,11 +221,6 @@ final class OAuthTenantRequestListener
 
     private function resourceMetadataUri(string $path): string
     {
-        $metadataPath = '/.well-known/oauth-protected-resource';
-        if (preg_match('#^/mcp(?:/[^/]+)?/?$#', $path) === 1) {
-            $metadataPath .= rtrim($path, '/');
-        }
-
-        return $this->oauthService->getIssuer() . $metadataPath;
+        return $this->oauthService->getIssuer() . OAuthProtectedResource::metadataPath($path);
     }
 }
