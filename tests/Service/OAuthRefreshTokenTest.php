@@ -95,14 +95,56 @@ final class OAuthRefreshTokenTest extends TestCase
         $this->oauthService->resolveAccessToken($refreshed['access_token']);
     }
 
-    public function testParallelReuseInsideGraceWindowIsRejectedWithoutKillingTheFamily(): void
+    public function testParallelReuseInsideGraceWindowSucceedsWithinTheSameFamily(): void
     {
         $grant = $this->connect(['scope' => 'mcp:read']);
+        $first = $this->refresh($grant['client_id'], $grant['tokens']['refresh_token']);
+
+        // The losing request of a parallel refresh (api-platform-mcp#224) must not get invalid_grant.
+        $second = $this->refresh($grant['client_id'], $grant['tokens']['refresh_token']);
+
+        self::assertNotSame($first['refresh_token'], $second['refresh_token']);
+        $claims = $this->oauthService->resolveAccessToken($second['access_token']);
+        self::assertSame(42, $claims['sub']);
+        self::assertSame('tenant-a.example', $claims['tenant']);
+        self::assertSame('mcp:read', $claims['scope']);
+        $originalFamily = $this->store->records[hash('sha256', $grant['tokens']['refresh_token'])]['family_id'];
+        self::assertSame($originalFamily, $this->store->records[hash('sha256', $second['refresh_token'])]['family_id']);
+
+        // Both successors keep the connector alive and nothing was revoked.
+        self::assertArrayHasKey('refresh_token', $this->refresh($grant['client_id'], $first['refresh_token']));
+        self::assertArrayHasKey('refresh_token', $this->refresh($grant['client_id'], $second['refresh_token']));
+        $this->oauthService->resolveAccessToken($first['access_token']);
+    }
+
+    public function testRequestThatLosesTheRotationRaceStillGetsTokens(): void
+    {
+        $grant = $this->connect(['scope' => 'mcp:read']);
+        $tokenHash = hash('sha256', $grant['tokens']['refresh_token']);
+        // A concurrent request rotates the token between find() and rotate().
+        $this->store->beforeRotate = function () use ($tokenHash): void {
+            $this->store->beforeRotate = null;
+            $this->store->records[$tokenHash]['rotated_at'] = time();
+        };
+
         $refreshed = $this->refresh($grant['client_id'], $grant['tokens']['refresh_token']);
 
-        $this->assertGrantRejected(fn () => $this->refresh($grant['client_id'], $grant['tokens']['refresh_token']));
+        self::assertArrayHasKey('access_token', $refreshed);
+        self::assertNull($this->store->records[hash('sha256', $refreshed['refresh_token'])]['revoked_at']);
+    }
 
-        self::assertArrayHasKey('refresh_token', $this->refresh($grant['client_id'], $refreshed['refresh_token']));
+    public function testGraceWindowDoesNotReviveRevokedOrForeignTokens(): void
+    {
+        $grant = $this->connect(['scope' => 'mcp:read']);
+        $this->refresh($grant['client_id'], $grant['tokens']['refresh_token']);
+        $otherClient = $this->oauthService->registerClient([
+            'client_name' => 'Other MCP',
+            'redirect_uris' => ['https://other.example/callback'],
+        ]);
+
+        // Another client replaying inside the window kills the family instead of getting tokens.
+        $this->assertGrantRejected(fn () => $this->refresh($otherClient['client_id'], $grant['tokens']['refresh_token']));
+        $this->assertGrantRejected(fn () => $this->refresh($grant['client_id'], $grant['tokens']['refresh_token']));
     }
 
     public function testRefreshFromAnotherClientIsRejected(): void
@@ -461,6 +503,8 @@ final class InMemoryRefreshTokenStore implements OAuthRefreshTokenStoreInterface
     /** @var array<string, array<string, mixed>> */
     public array $records = [];
     public ?\Throwable $failWith = null;
+    /** Runs at the start of rotate() to simulate a concurrent request winning the race. */
+    public ?\Closure $beforeRotate = null;
 
     public function create(array $record): void
     {
@@ -478,6 +522,9 @@ final class InMemoryRefreshTokenStore implements OAuthRefreshTokenStoreInterface
     public function rotate(string $oldTokenHash, array $newRecord, int $now): bool
     {
         $this->guard();
+        if ($this->beforeRotate !== null) {
+            ($this->beforeRotate)();
+        }
         $old = $this->records[$oldTokenHash] ?? null;
         if ($old === null || $old['rotated_at'] !== null || $old['revoked_at'] !== null) {
             return false;
