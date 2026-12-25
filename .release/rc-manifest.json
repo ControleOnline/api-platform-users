@@ -1,25 +1,18 @@
 {
-  "version": "1.0.22",
+  "version": "1.0.17",
   "rc": 1,
-  "branch": "rc/1.0.22-rc.1",
-  "baseMaster": "b6778dfd3c9b9fa2b576bb44ca61e3d749d1fb99",
-  "baseTag": "v1.0.21",
+  "branch": "rc/1.0.17-rc.1",
+  "baseMaster": "a87fc9f65e40cb5502e41d82e999ebe06cac40fc",
+  "baseTag": "v1.0.16",
   "tasks": [
     230
   ],
   "taskRepository": "ControleOnline/api-platform-mcp",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-users": "cfcaa014adb1fa4a72138d27dc60a2bfecee0fdd"
+    "ControleOnline/api-platform-users": "26dfbc2a8d628a6402da3fd3028246182d517c2f"
   },
-  "integration": [
-    {
-      "task": 230,
-      "source": "dev cherry-pick -x d264b30",
-      "result": "cfcaa014adb1fa4a72138d27dc60a2bfecee0fdd"
-    }
-  ],
   "validation": {
-    "rc1": "QA-fix de api-platform-mcp#230: OAuthService dividido abaixo de 500 linhas (d264b30, PR #100 em dev). Master + cherry-pick -x só do commit da task; o chore 5b4723c (actions/manifest de dev) ficou fora."
+    "rc1": "api-platform-mcp#230: hotfix do boot do container (OAuthAuthorizationRedirectException excluída do autoregistro de services) sobre a 1.0.16. Delta único 5171e2a cherry-picked sobre master. PHPUnit 111 OK; bin/console about do api-community verificado localmente."
   }
 }
