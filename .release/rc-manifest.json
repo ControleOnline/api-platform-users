@@ -1,25 +1,21 @@
 {
-  "version": "1.0.22",
-  "rc": 1,
-  "branch": "rc/1.0.22-rc.1",
-  "baseMaster": "b6778dfd3c9b9fa2b576bb44ca61e3d749d1fb99",
-  "baseTag": "v1.0.21",
+  "version": "1.0.23",
+  "rc": 2,
+  "branch": "rc/1.0.23-rc.2",
+  "baseMaster": "b1b7dfc225cf25247340cd2323d0bcfff452eb01",
+  "baseStaging": "b0d34a14905a55b97b4611d066fecf09c1701036",
+  "sourceSnapshot": "b0d34a14905a55b97b4611d066fecf09c1701036",
   "tasks": [
-    230
+    78
   ],
-  "taskRepository": "ControleOnline/api-platform-mcp",
+  "coveredIssues": [
+    78
+  ],
+  "taskRepository": "ControleOnline/api-platform-users",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-users": "cfcaa014adb1fa4a72138d27dc60a2bfecee0fdd"
+    "ControleOnline/api-platform-users": "b0d34a14905a55b97b4611d066fecf09c1701036"
   },
-  "integration": [
-    {
-      "task": 230,
-      "source": "dev cherry-pick -x d264b30",
-      "result": "cfcaa014adb1fa4a72138d27dc60a2bfecee0fdd"
-    }
-  ],
-  "validation": {
-    "rc1": "QA-fix de api-platform-mcp#230: OAuthService dividido abaixo de 500 linhas (d264b30, PR #100 em dev). Master + cherry-pick -x só do commit da task; o chore 5b4723c (actions/manifest de dev) ficou fora."
-  }
+  "policy": "agents-brain-community#649 / CON-1546: publicacao imediata (regra temporaria 22/12), homologacao dispensada (24/12), RC unico congelado com todo o staging (23/12)",
+  "force_deploy": true
 }
