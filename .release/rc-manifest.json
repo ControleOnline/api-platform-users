@@ -1,30 +1,21 @@
 {
   "version": "1.0.23",
-  "rc": 1,
-  "branch": "rc/1.0.23-rc.1",
+  "rc": 2,
+  "branch": "rc/1.0.23-rc.2",
   "baseMaster": "b1b7dfc225cf25247340cd2323d0bcfff452eb01",
-  "baseTag": "v1.0.22",
+  "baseStaging": "b0d34a14905a55b97b4611d066fecf09c1701036",
+  "sourceSnapshot": "b0d34a14905a55b97b4611d066fecf09c1701036",
   "tasks": [
+    78
+  ],
+  "coveredIssues": [
     78
   ],
   "taskRepository": "ControleOnline/api-platform-users",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-users": "764a6170c1dc185116acfa16096f79123fb93150"
+    "ControleOnline/api-platform-users": "b0d34a14905a55b97b4611d066fecf09c1701036"
   },
-  "integration": [
-    {
-      "task": 78,
-      "source": "dev cherry-pick -x dcab845 (PR #103)",
-      "result": "cf044ad375c71ff4c71384e77ea5074eaa957a0d"
-    },
-    {
-      "task": 78,
-      "source": "dev cherry-pick -x 461364f (PR #104)",
-      "result": "764a6170c1dc185116acfa16096f79123fb93150"
-    }
-  ],
-  "validation": {
-    "rc1": "Task #78 delta over master v1.0.22 (base refresh_token cca386a already shipped via api-platform-mcp#230): grace window returns tokens, WWW-Authenticate fix, test split under 500 lines. src/ and tests/ identical to dev 23418d05. Staging tree == master tree before this RC (preserves rc/1.0.22-rc.1)."
-  }
+  "policy": "agents-brain-community#649 / CON-1546: publicacao imediata (regra temporaria 22/12), homologacao dispensada (24/12), RC unico congelado com todo o staging (23/12)",
+  "force_deploy": true
 }
