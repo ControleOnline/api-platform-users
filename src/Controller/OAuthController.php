@@ -6,6 +6,8 @@ namespace ControleOnline\Controller;
 
 use ControleOnline\Entity\User;
 use ControleOnline\Service\OAuth\OAuthAuthorizationRedirectException;
+use ControleOnline\Service\OAuth\OAuthCompanySelection;
+use ControleOnline\Service\OAuth\OAuthConsentCompanyScope;
 use ControleOnline\Service\OAuth\OAuthException;
 use ControleOnline\Service\OAuthService;
 use ControleOnline\Service\PublicAppUrlResolver;
@@ -24,6 +26,7 @@ final class OAuthController
         private readonly OAuthService $oauthService,
         private readonly PublicAppUrlResolver $publicAppUrlResolver,
         private readonly Security $security,
+        private readonly OAuthConsentCompanyScope $consentCompanies,
     ) {
     }
 
@@ -89,14 +92,49 @@ final class OAuthController
         }
 
         try {
+            $params = $request->toArray();
+            // Organizations the user may grant are resolved server-side, never trusted from the body.
+            $allowedCompanyIds = array_key_exists(OAuthCompanySelection::CLAIM, $params)
+                ? $this->consentCompanies->idsFor(
+                    $user,
+                    $this->oauthService->validateAuthorizationRequest($params)['resource']
+                )
+                : null;
+
             return new JsonResponse(
-                $this->oauthService->authorize($user, $request->toArray()),
+                $this->oauthService->authorize($user, $params, $allowedCompanyIds),
                 Response::HTTP_OK,
                 $this->noStoreHeaders()
             );
         } catch (\InvalidArgumentException) {
             return $this->oauthError('invalid_request', Response::HTTP_BAD_REQUEST);
         }
+    }
+
+    /**
+     * Organizations listed on the consent screen (ui-login#85), already limited
+     * to the user's direct links and, on a tenant resource, to the tenant.
+     */
+    #[Route('/authorize/companies', name: 'users_oauth_consent_companies', methods: ['GET'])]
+    public function consentCompanies(Request $request): JsonResponse
+    {
+        $user = $this->security->getUser();
+        if (!$user instanceof User) {
+            return $this->oauthError('login_required', Response::HTTP_UNAUTHORIZED);
+        }
+
+        try {
+            $authorization = $this->oauthService->validateAuthorizationRequest($request->query->all());
+        } catch (\InvalidArgumentException) {
+            // Also covers OAuthAuthorizationRedirectException: this JSON endpoint never redirects.
+            return $this->oauthError('invalid_request', Response::HTTP_BAD_REQUEST);
+        }
+
+        return new JsonResponse(
+            ['companies' => $this->consentCompanies->listFor($user, $authorization['resource'])],
+            Response::HTTP_OK,
+            $this->noStoreHeaders()
+        );
     }
 
     #[Route('/token', name: 'users_oauth_token', methods: ['POST'])]
