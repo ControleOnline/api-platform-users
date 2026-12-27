@@ -29,3 +29,10 @@ The Manager hosts the consent UI. For clients that resolve `/mcp/oauth/consent` 
 - `mcp:write` is opt-in. Default remains `mcp:read` (least privilege). Requesting `mcp:write` implies `mcp:read`. The consent screen (ui-login) states clearly when write access is requested.
 - Both metadata documents publish `scopes_supported: ["mcp:read", "mcp:write"]`; the authorization server also publishes `grant_types_supported: ["authorization_code", "refresh_token"]`.
 - The granted scopes reach the MCP module in the request attribute `oauth_scopes`. Write tools in api-platform-mcp require `mcp:write` there.
+
+## Organization selection on consent (ui-login#85, item 2 of api-platform-mcp#284)
+
+- `GET /oauth/authorize/companies?resource=<resource>` (signed-in user) lists the organizations the consent screen may offer: `{companies: [{id, name, alias, document}]}`. The tenant database comes from `resource`, like the decision. The list mirrors the MCP operable scope: only companies the user is directly linked to, and only the tenant company for `/mcp/{tenant.domain}`.
+- `POST /oauth/authorize` with `decision=approve` accepts `company_ids` (the ticked ids). Each id must be in that list, and the list must not be empty. Anything else answers `400 invalid_request`: the server never drops or widens a selection.
+- The selection becomes the signed `companies` claim of the authorization code, the access token and every refresh token of the family, so it survives rotation without a schema change. On `/mcp` the listener exposes it as the request attribute `oauth_company_ids`, and api-platform-mcp intersects the company scope with it.
+- A grant without `company_ids` (a consent screen older than this API) keeps the legacy scope, already locked to the tenant by api-platform-mcp#285.

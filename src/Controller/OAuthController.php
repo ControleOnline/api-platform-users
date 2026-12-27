@@ -6,6 +6,7 @@ namespace ControleOnline\Controller;
 
 use ControleOnline\Entity\User;
 use ControleOnline\Service\OAuth\OAuthAuthorizationRedirectException;
+use ControleOnline\Service\OAuth\OAuthConsentCompanies;
 use ControleOnline\Service\OAuth\OAuthException;
 use ControleOnline\Service\OAuthService;
 use ControleOnline\Service\PublicAppUrlResolver;
@@ -24,6 +25,7 @@ final class OAuthController
         private readonly OAuthService $oauthService,
         private readonly PublicAppUrlResolver $publicAppUrlResolver,
         private readonly Security $security,
+        private readonly ?OAuthConsentCompanies $consentCompanies = null,
     ) {
     }
 
@@ -80,6 +82,30 @@ final class OAuthController
         );
     }
 
+    /**
+     * Organizations the signed-in user may grant on the MCP consent screen
+     * (ui-login#85). The tenant database was already selected from `resource`
+     * by OAuthTenantRequestListener.
+     */
+    #[Route('/authorize/companies', name: 'users_oauth_consent_companies', methods: ['GET'])]
+    public function consentCompanies(Request $request): JsonResponse
+    {
+        if (!$this->security->getUser() instanceof User) {
+            return $this->oauthError('login_required', Response::HTTP_UNAUTHORIZED);
+        }
+
+        $resource = $request->query->all()['resource'] ?? null;
+        if (($resource !== null && !is_string($resource)) || $this->consentCompanies === null) {
+            return $this->oauthError('invalid_request', Response::HTTP_BAD_REQUEST);
+        }
+
+        return new JsonResponse(
+            ['companies' => $this->consentCompanies->listForCurrentUser($resource)],
+            Response::HTTP_OK,
+            $this->noStoreHeaders()
+        );
+    }
+
     #[Route('/authorize', name: 'users_oauth_decision', methods: ['POST'])]
     public function decide(Request $request): JsonResponse
     {
@@ -89,8 +115,15 @@ final class OAuthController
         }
 
         try {
+            $params = $request->toArray();
+            $allowedCompanyIds = null;
+            if (array_key_exists('company_ids', $params) && ($params['decision'] ?? null) === 'approve') {
+                $resource = $params['resource'] ?? null;
+                $allowedCompanyIds = $this->consentCompanies?->allowedIdsForCurrentUser(is_string($resource) ? $resource : null) ?? [];
+            }
+
             return new JsonResponse(
-                $this->oauthService->authorize($user, $request->toArray()),
+                $this->oauthService->authorize($user, $params, $allowedCompanyIds),
                 Response::HTTP_OK,
                 $this->noStoreHeaders()
             );
