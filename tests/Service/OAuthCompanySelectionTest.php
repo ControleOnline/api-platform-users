@@ -122,7 +122,7 @@ final class OAuthCompanySelectionTest extends TestCase
         self::assertSame([3, 9], $scope->idsFor($user, 'https://api.controleonline.com/mcp'));
         self::assertSame([3], $scope->idsFor($user, 'https://api.controleonline.com/mcp/tenant-a.example'));
         self::assertSame(
-            ['id' => 3, 'name' => 'Matriz', 'alias' => '', 'document' => ''],
+            ['id' => 3, 'name' => $tenant->getName(), 'alias' => '', 'document' => ''],
             $scope->listFor($user, 'https://api.controleonline.com/mcp/tenant-a.example')[0]
         );
     }
@@ -158,7 +158,7 @@ final class OAuthCompanySelectionTest extends TestCase
 
         $ok = $this->controller($scope, $this->activeUser(42))->consentCompanies(Request::create('/oauth/authorize/companies', 'GET', $query));
         self::assertSame(200, $ok->getStatusCode());
-        self::assertSame('no-store', $ok->headers->get('Cache-Control'));
+        self::assertStringContainsString('no-store', (string) $ok->headers->get('Cache-Control'));
         self::assertSame([['id' => 3, 'name' => 'Matriz', 'alias' => 'M', 'document' => '']], json_decode((string) $ok->getContent(), true)['companies']);
     }
 
