@@ -9,6 +9,7 @@ use ControleOnline\Service\OAuth\OAuthAccessTokenService;
 use ControleOnline\Service\OAuth\OAuthAuthorizationCodeGuard;
 use ControleOnline\Service\OAuth\OAuthAuthorizationRedirectException;
 use ControleOnline\Service\OAuth\OAuthClientRegistrationService;
+use ControleOnline\Service\OAuth\OAuthCompanySelection;
 use ControleOnline\Service\OAuth\OAuthException;
 use ControleOnline\Service\OAuth\OAuthProtectedResource;
 use ControleOnline\Service\OAuth\OAuthRedirectUri;
@@ -218,10 +219,17 @@ final class OAuthService
     }
 
     /**
+     * Consent decision. On approve, `company_ids` (ui-login#85) narrows the
+     * grant to the ticked organizations, validated against $allowedCompanyIds
+     * (the consent list of OAuthConsentCompanies). Without `company_ids` the
+     * grant keeps the legacy, tenant-locked scope (api-platform-mcp#285) so a
+     * consent screen older than this API keeps working during the rollout.
+     *
      * @param array<string, mixed> $params
+     * @param list<int>|null $allowedCompanyIds
      * @return array{redirect_to: string}
      */
-    public function authorize(User $user, array $params): array
+    public function authorize(User $user, array $params, ?array $allowedCompanyIds = null): array
     {
         $authorization = $this->validateAuthorizationRequest($params);
 
@@ -241,8 +249,14 @@ final class OAuthService
             throw new \InvalidArgumentException('Authenticated tenant does not match protected resource');
         }
 
+        $companyIds = null;
+        if (array_key_exists('company_ids', $params)) {
+            // Fail closed: a selection can only be validated against a known scope.
+            $companyIds = OAuthCompanySelection::fromConsent($params['company_ids'], $allowedCompanyIds ?? []);
+        }
+
         $jti = bin2hex(random_bytes(24));
-        $code = $this->codec->sign([
+        $code = $this->codec->sign(OAuthCompanySelection::withClaim([
             'type' => 'authorization_code',
             'sub' => (int) $user->getId(),
             'tenant' => $tenant,
@@ -254,7 +268,7 @@ final class OAuthService
             'jti' => $jti,
             'iat' => time(),
             'exp' => time() + OAuthAuthorizationCodeGuard::AUTHORIZATION_CODE_TTL,
-        ]);
+        ], $companyIds));
 
         return ['redirect_to' => OAuthRedirectUri::appendQuery($authorization['redirect_uri'], [
             'code' => $code,
@@ -338,6 +352,7 @@ final class OAuthService
             }
         }
 
+        $companyIds = OAuthCompanySelection::fromClaims($claims);
         $this->authorizationCodes->consume((string) $claims['jti']);
 
         $familyId = null;
@@ -347,7 +362,8 @@ final class OAuthService
                 (int) $claims['sub'],
                 (string) $claims['tenant'],
                 hash('sha256', $clientId),
-                (string) $claims['scope']
+                (string) $claims['scope'],
+                $companyIds
             );
             $familyId = $family['family_id'];
             $refreshToken = $family['refresh_token'];
@@ -359,7 +375,8 @@ final class OAuthService
             (string) $claims['scope'],
             hash('sha256', $clientId),
             $familyId,
-            $refreshToken
+            $refreshToken,
+            $companyIds
         );
     }
 

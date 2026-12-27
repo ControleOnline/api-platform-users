@@ -23,6 +23,7 @@ final class OAuthAccessTokenService
     }
 
     /**
+     * @param list<int>|null $companyIds organizations ticked on the consent screen (ui-login#85)
      * @return array{access_token: string, token_type: string, expires_in: int, scope: string, refresh_token?: string}
      */
     public function tokenResponse(
@@ -32,6 +33,7 @@ final class OAuthAccessTokenService
         string $clientIdHash,
         ?string $familyId,
         ?string $refreshToken,
+        ?array $companyIds = null,
     ): array {
         $now = time();
         $claims = [
@@ -49,6 +51,7 @@ final class OAuthAccessTokenService
         if ($familyId !== null) {
             $claims['fid'] = $familyId;
         }
+        $claims = OAuthCompanySelection::withClaim($claims, $companyIds);
 
         $response = [
             'access_token' => $this->codec->sign($claims),
@@ -74,6 +77,8 @@ final class OAuthAccessTokenService
             || trim($claims['tenant']) === '') {
             throw new \InvalidArgumentException('Invalid access token');
         }
+        // Rejects a malformed organization claim instead of treating it as legacy (full scope).
+        OAuthCompanySelection::fromClaims($claims);
 
         $jti = $claims['jti'] ?? null;
         if (!self::isValidJti($jti) || $this->cache->getItem(self::revokedAccessTokenKey($jti))->isHit()) {

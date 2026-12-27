@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ControleOnline\EventListener;
 
+use ControleOnline\Service\OAuth\OAuthCompanySelection;
 use ControleOnline\Service\OAuth\OAuthProtectedResource;
 use ControleOnline\Service\OAuthService;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -36,6 +37,27 @@ final class OAuthTenantRequestListener
         // as tenant and the database switch would answer 404 "Tenant not found" (users#87).
         if ($this->isApiHostOAuthEndpoint($request)) {
             $this->pinApiHostUnlessTenantGiven($request);
+
+            return;
+        }
+
+        // The consent organization list must come from the same tenant database as the decision.
+        if ($path === '/oauth/authorize/companies' && $request->isMethod('GET')) {
+            $resource = $request->query->all()['resource'] ?? null;
+            try {
+                if ($resource !== null && !is_string($resource)) {
+                    throw new \InvalidArgumentException('Invalid protected resource');
+                }
+                $tenant = $this->oauthService->resolveTenantFromResource($resource);
+            } catch (\InvalidArgumentException) {
+                $event->stopPropagation();
+                $event->setResponse(new JsonResponse(['error' => 'invalid_resource'], 400));
+
+                return;
+            }
+
+            $request->headers->set('app-domain', $tenant);
+            $request->attributes->set('app-domain', $tenant);
 
             return;
         }
@@ -169,6 +191,11 @@ final class OAuthTenantRequestListener
             $request->attributes->set('app-domain', (string) $claims['tenant']);
             $request->attributes->set('oauth_user_id', (int) $claims['sub']);
             $request->attributes->set('oauth_scopes', (string) $claims['scope']);
+            $companyIds = OAuthCompanySelection::fromClaims($claims);
+            if ($companyIds !== null) {
+                // Consent selection (ui-login#85): api-platform-mcp intersects the company scope with it.
+                $request->attributes->set(OAuthCompanySelection::REQUEST_ATTRIBUTE, $companyIds);
+            }
         } catch (\InvalidArgumentException) {
             $event->stopPropagation();
             $event->setResponse(new JsonResponse(
