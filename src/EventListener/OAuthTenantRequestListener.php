@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ControleOnline\EventListener;
 
+use ControleOnline\Security\OAuthAccessTokenAuthenticator;
+use ControleOnline\Service\OAuth\OAuthCompanySelection;
 use ControleOnline\Service\OAuth\OAuthProtectedResource;
 use ControleOnline\Service\OAuthService;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -40,7 +42,8 @@ final class OAuthTenantRequestListener
             return;
         }
 
-        if ($path === '/oauth/authorize' && in_array($request->getMethod(), ['GET', 'POST'], true)) {
+        $isConsentCompanies = $path === '/oauth/authorize/companies' && $request->isMethod('GET');
+        if ($isConsentCompanies || ($path === '/oauth/authorize' && in_array($request->getMethod(), ['GET', 'POST'], true))) {
             $params = $request->isMethod('GET') ? $request->query->all() : $request->getPayload()->all();
             $resource = $params['resource'] ?? null;
             try {
@@ -52,7 +55,7 @@ final class OAuthTenantRequestListener
                 $event->stopPropagation();
                 // Browser GET with a verified client + redirect_uri: send the error back to
                 // the client (RFC 6749 §4.1.2.1 / RFC 8707 invalid_target). Otherwise plain 400.
-                $redirect = $request->isMethod('GET')
+                $redirect = $request->isMethod('GET') && !$isConsentCompanies
                     ? $this->oauthService->authorizationErrorRedirectFor($params, 'invalid_target', 'Invalid protected resource')
                     : null;
                 $event->setResponse($redirect !== null
@@ -169,6 +172,11 @@ final class OAuthTenantRequestListener
             $request->attributes->set('app-domain', (string) $claims['tenant']);
             $request->attributes->set('oauth_user_id', (int) $claims['sub']);
             $request->attributes->set('oauth_scopes', (string) $claims['scope']);
+            // Consent selection (ui-login#85); legacy tokens have none. Malformed claims fall in the 401 below.
+            $companyIds = OAuthCompanySelection::fromClaims($claims);
+            if ($companyIds !== null) {
+                $request->attributes->set(OAuthAccessTokenAuthenticator::COMPANY_IDS_ATTRIBUTE, $companyIds);
+            }
         } catch (\InvalidArgumentException) {
             $event->stopPropagation();
             $event->setResponse(new JsonResponse(

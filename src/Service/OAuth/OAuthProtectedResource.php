@@ -34,6 +34,18 @@ final class OAuthProtectedResource
         return $metadataPath;
     }
 
+    /**
+     * True for `<issuer>/mcp/<tenant>`: the MCP locks that endpoint to the
+     * tenant company, so consent may only offer that company (ui-login#85).
+     * Call it only on a resource already accepted by resolveTenant().
+     */
+    public static function isTenantResource(string $resource): bool
+    {
+        $path = parse_url(trim($resource), PHP_URL_PATH);
+
+        return is_string($path) && preg_match('#^/mcp/[^/]+$#', $path) === 1;
+    }
+
     public function getIssuer(): string
     {
         // API host from DomainService (request / main domain); configured issuer is fallback only.
