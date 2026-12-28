@@ -33,6 +33,7 @@ class UserService
         private PeopleRoleService $peopleRoleService,
         private RequestStack $requestStack,
         private ?PasswordPolicyService $passwordPolicy = null,
+        private ?CentralUserRegistrar $centralRegistrar = null,
     ) {
         $this->request = $requestStack->getCurrentRequest();
     }
@@ -251,9 +252,35 @@ class UserService
         }
 
         $user = $this->buildNewUser($people, $username, $password, $timezone ?? $this->resolveDefaultTimezone());
-        $this->manager->persist($user);
-        $this->manager->flush();
+        $this->persistAndRegisterCentrally([$user], $user, is_string($password) ? $password : null);
         return $user;
+    }
+
+    /**
+     * Persists the new user and, with the central login ON (SSO_CENTRAL_ENABLED), creates/links it in the auth
+     * inside the same transaction: if the auth refuses, the creation is rolled back (fail-closed). With the flag
+     * OFF this is exactly persist + flush, as before.
+     *
+     * @param list<object> $entities
+     */
+    private function persistAndRegisterCentrally(array $entities, User $user, ?string $plainPassword): void
+    {
+        $central = $this->centralRegistrar?->isEnabled() ? $this->centralRegistrar : null;
+        $connection = $central ? $this->manager->getConnection() : null;
+        $connection?->beginTransaction();
+        try {
+            foreach ($entities as $entity) {
+                $this->manager->persist($entity);
+            }
+            $this->manager->flush();
+            $central?->register($user, $plainPassword);
+            $connection?->commit();
+        } catch (\Throwable $e) {
+            if ($connection !== null && $connection->isTransactionActive()) {
+                $connection->rollBack();
+            }
+            throw $e;
+        }
     }
 
     private function buildNewUser(People $people, string $username, string $password, Timezone $timezone): User
