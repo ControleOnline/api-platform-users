@@ -23,6 +23,7 @@ final class OAuthAccessTokenService
     }
 
     /**
+     * @param list<int>|null $companyIds
      * @return array{access_token: string, token_type: string, expires_in: int, scope: string, refresh_token?: string}
      */
     public function tokenResponse(
@@ -32,6 +33,7 @@ final class OAuthAccessTokenService
         string $clientIdHash,
         ?string $familyId,
         ?string $refreshToken,
+        ?array $companyIds = null,
     ): array {
         $now = time();
         $claims = [
@@ -49,6 +51,8 @@ final class OAuthAccessTokenService
         if ($familyId !== null) {
             $claims['fid'] = $familyId;
         }
+        // Organizations ticked on consent (ui-login#85); absent on legacy grants.
+        $claims = OAuthCompanySelection::withClaim($claims, $companyIds);
 
         $response = [
             'access_token' => $this->codec->sign($claims),
