@@ -1,3 +1,6 @@
+parameters:
+    sso_empty_secret: ''
+
 services:
     _defaults:
         autowire: true
@@ -5,8 +8,13 @@ services:
         public: true
     ControleOnline\:
         resource: '../../src/*'
-        exclude: '../../src/{DependencyInjection,Entity,Resource,Migrations,Library,Message,Tests,Kernel.php,Service/OAuth/OAuthException.php,Service/OAuth/OAuthAuthorizationRedirectException.php,Service/OAuth/OAuthTokenCodec.php,Service/OAuth/OAuthRedirectUri.php,Service/OAuth/OAuthAccessTokenService.php,Service/OAuth/OAuthAuthorizationCodeGuard.php,Service/OAuth/OAuthClientRegistrationService.php,Service/OAuth/OAuthProtectedResource.php,Service/OAuth/OAuthRefreshTokenService.php,Service/OAuth/OAuthCompanySelection.php}'
+        exclude: '../../src/{DependencyInjection,Entity,Security/CentralTokenVerifier.php,Resource,Migrations,Library,Message,Tests,Kernel.php,Service/OAuth/OAuthException.php,Service/OAuth/OAuthAuthorizationRedirectException.php,Service/OAuth/OAuthTokenCodec.php,Service/OAuth/OAuthRedirectUri.php,Service/OAuth/OAuthAccessTokenService.php,Service/OAuth/OAuthAuthorizationCodeGuard.php,Service/OAuth/OAuthClientRegistrationService.php,Service/OAuth/OAuthProtectedResource.php,Service/OAuth/OAuthRefreshTokenService.php,Service/OAuth/OAuthCompanySelection.php}'
         # OAuthService builds its Service/OAuth collaborators itself (scalar secret/issuer arguments), api-platform-mcp#230.
+    # Central SSO token (app-community#2331): OFF unless SSO_CENTRAL_ENABLED=1; both env vars are optional.
+    ControleOnline\Security\CentralTokenAuthenticator:
+        arguments:
+            $enabled: '%env(bool:default::SSO_CENTRAL_ENABLED)%'
+            $secret: '%env(string:default:sso_empty_secret:SSO_TOKEN_SECRET)%'
     ControleOnline\Repository\:
         resource: '../../src/Repository'
         tags: ['doctrine.repository_service']
