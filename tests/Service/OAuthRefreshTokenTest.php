@@ -8,6 +8,7 @@ use ControleOnline\Controller\OAuthController;
 use ControleOnline\Controller\OAuthMetadataController;
 use ControleOnline\EventListener\OAuthTenantRequestListener;
 use ControleOnline\Service\OAuth\OAuthException;
+use ControleOnline\Service\OAuth\OAuthConsentCompanyScope;
 use ControleOnline\Service\OAuthService;
 use ControleOnline\Service\PublicAppUrlResolver;
 use PHPUnit\Framework\TestCase;
@@ -393,6 +394,7 @@ final class OAuthRefreshTokenTest extends TestCase
             $service,
             $this->createStub(PublicAppUrlResolver::class),
             $this->createStub(Security::class),
+            $this->createStub(OAuthConsentCompanyScope::class),
         );
     }
 }
