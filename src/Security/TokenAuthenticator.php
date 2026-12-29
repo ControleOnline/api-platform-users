@@ -28,7 +28,8 @@ class TokenAuthenticator extends AbstractAuthenticator implements Authentication
     public function supports(Request $request): ?bool
     {
         $key = $this->getKey($request);
-        return $key !== null && !empty(trim($key));
+        // A central SSO token (JWT) is never an api_key: CentralTokenAuthenticator owns it (app-community#2331).
+        return $key !== null && !empty(trim($key)) && !CentralTokenVerifier::looksLikeCentralToken(trim($key));
     }
 
     public function authenticate(Request $request): Passport

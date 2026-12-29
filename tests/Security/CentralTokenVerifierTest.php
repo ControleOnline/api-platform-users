@@ -52,6 +52,21 @@ final class CentralTokenVerifierTest extends TestCase
         yield 'no uid (ticket)' => [['iss' => CentralTokenVerifier::ISSUER, 'tenant' => 'a.example', 'exp' => 2000], self::SECRET, 'a.example'];
     }
 
+    public function testAliasOfTheSameTenantIsAcceptedAndAliasesComeFromTenantKeys(): void
+    {
+        $aliases = CentralTokenVerifier::aliasesFromTenantKeys((string) json_encode([
+            'a.example' => ['key' => 'k', 'aliases' => ['PDV.a.example', '']],
+            'b.example' => 'plain-key',
+        ]));
+        self::assertSame(['pdv.a.example' => 'a.example'], $aliases);
+        self::assertSame([], CentralTokenVerifier::aliasesFromTenantKeys('not json'));
+
+        $c = (new CentralTokenVerifier(self::SECRET))->verify($this->token($this->claims()), 'pdv.a.example', 1000, $aliases);
+        self::assertSame('a.example', $c['tenant']);
+        $this->expectException(\DomainException::class);
+        (new CentralTokenVerifier(self::SECRET))->verify($this->token($this->claims()), 'b.example', 1000, $aliases);
+    }
+
     public function testLooksLikeCentralTokenOnlyForOurIssuer(): void
     {
         self::assertTrue(CentralTokenVerifier::looksLikeCentralToken($this->token($this->claims())));
