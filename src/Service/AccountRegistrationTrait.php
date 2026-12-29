@@ -43,10 +43,7 @@ trait AccountRegistrationTrait
         $user = $this->buildNewUser($people, $emailAddress, $payload['password'], $timezone);
         // Validate/build the response before the first persistence operation.
         $session = $this->getUserSession($user);
-        $this->manager->persist($people);
-        $this->manager->persist($email);
-        $this->manager->persist($user);
-        $this->manager->flush();
+        $this->persistAndRegisterCentrally([$people, $email, $user], $user, $payload['password']);
         // Assigned IDs become available after flush.
         $session['id'] = $people->getId();
         $session['people'] = $people->getId();
