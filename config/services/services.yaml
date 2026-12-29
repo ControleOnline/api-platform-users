@@ -16,6 +16,8 @@ services:
         arguments:
             $enabled: '%env(bool:default::SSO_CENTRAL_ENABLED)%'
             $secret: '%env(string:default:sso_empty_secret:SSO_TOKEN_SECRET)%'
+            # app hosts that share one tenant database (aliases), same JSON the SSO sync uses (api-community#1064)
+            $tenantKeys: '%env(string:default:sso_empty_secret:SSO_TENANT_KEYS)%'
     # Registers new users in the central login (api-auth#5): OFF unless SSO_CENTRAL_ENABLED=1.
     ControleOnline\Service\CentralUserRegistrar:
         arguments:
