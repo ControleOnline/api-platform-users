@@ -40,12 +40,13 @@ final class OAuthRefreshTokenService
     /**
      * Opens a new family for a freshly exchanged authorization code.
      *
+     * @param list<int>|null $companyIds organizations ticked on consent, kept in the signed token
      * @return array{family_id: string, refresh_token: string}
      */
-    public function startFamily(int $userId, string $tenant, string $clientIdHash, string $scope): array
+    public function startFamily(int $userId, string $tenant, string $clientIdHash, string $scope, ?array $companyIds = null): array
     {
         $familyId = bin2hex(random_bytes(24));
-        $refreshToken = $this->issue($familyId, $tenant);
+        $refreshToken = $this->issue($familyId, $tenant, $companyIds);
         $now = time();
         $this->store->create([
             'token_hash' => hash('sha256', $refreshToken),
@@ -85,6 +86,13 @@ final class OAuthRefreshTokenService
             throw new OAuthException('invalid_grant', 'Invalid refresh token');
         }
 
+        try {
+            // The consent selection lives in the signed token; every rotation carries it over.
+            $companyIds = OAuthCompanySelection::fromClaims($claims);
+        } catch (\InvalidArgumentException) {
+            throw new OAuthException('invalid_grant', 'Invalid refresh token');
+        }
+
         $tokenHash = hash('sha256', $rawToken);
         $record = $this->store->find($tokenHash);
         $now = time();
@@ -98,7 +106,7 @@ final class OAuthRefreshTokenService
         $this->assertSameTenant($params, $record['tenant']);
         $scope = $this->narrowedScope($params, $record['scope']);
 
-        $newRefreshToken = $this->issue($record['family_id'], $record['tenant']);
+        $newRefreshToken = $this->issue($record['family_id'], $record['tenant'], $companyIds);
         $newRecord = [
             'token_hash' => hash('sha256', $newRefreshToken),
             'family_id' => $record['family_id'],
@@ -130,7 +138,8 @@ final class OAuthRefreshTokenService
             $scope,
             $record['client_id_hash'],
             $record['family_id'],
-            $newRefreshToken
+            $newRefreshToken,
+            $companyIds
         );
     }
 
@@ -231,11 +240,12 @@ final class OAuthRefreshTokenService
         $this->cache->save($item);
     }
 
-    private function issue(string $familyId, string $tenant): string
+    /** @param list<int>|null $companyIds */
+    private function issue(string $familyId, string $tenant, ?array $companyIds): string
     {
         $now = time();
 
-        return $this->codec->sign([
+        return $this->codec->sign(OAuthCompanySelection::withClaim([
             'type' => 'refresh_token',
             'iss' => $this->issuer,
             'tenant' => $tenant,
@@ -243,6 +253,6 @@ final class OAuthRefreshTokenService
             'jti' => bin2hex(random_bytes(24)),
             'iat' => $now,
             'exp' => $now + $this->refreshTokenTtl,
-        ]);
+        ], $companyIds));
     }
 }

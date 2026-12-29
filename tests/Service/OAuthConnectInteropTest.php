@@ -10,6 +10,7 @@ use ControleOnline\Entity\User;
 use ControleOnline\EventListener\OAuthTenantRequestListener;
 use ControleOnline\Service\DomainService;
 use ControleOnline\Service\OAuth\OAuthException;
+use ControleOnline\Service\OAuth\OAuthConsentCompanyScope;
 use ControleOnline\Service\OAuthService;
 use ControleOnline\Service\PublicAppUrlResolver;
 use PHPUnit\Framework\TestCase;
@@ -437,6 +438,7 @@ final class OAuthConnectInteropTest extends TestCase
             $this->oauthService,
             $resolver ?? $this->createStub(PublicAppUrlResolver::class),
             $this->createStub(Security::class),
+            $this->createStub(OAuthConsentCompanyScope::class),
         );
     }
 

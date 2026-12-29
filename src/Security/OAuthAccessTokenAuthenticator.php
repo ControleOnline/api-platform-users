@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ControleOnline\Security;
 
 use ControleOnline\Entity\User;
+use ControleOnline\Service\OAuth\OAuthCompanySelection;
 use ControleOnline\Service\OAuth\OAuthProtectedResource;
 use ControleOnline\Service\OAuthService;
 use ControleOnline\Service\PeopleRoleService;
@@ -23,6 +24,9 @@ use Symfony\Component\Security\Http\Authenticator\Passport\Passport;
 
 final class OAuthAccessTokenAuthenticator extends AbstractAuthenticator
 {
+    /** Request attribute read by api-platform-mcp PeopleRoleCompanyScopeProvider. */
+    public const COMPANY_IDS_ATTRIBUTE = 'oauth_company_ids';
+
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly PeopleRoleService $peopleRoleService,
@@ -57,6 +61,16 @@ final class OAuthAccessTokenAuthenticator extends AbstractAuthenticator
         }
 
         $userId = (int) $claims['sub'];
+        // Consent selection (ui-login#85) for api-platform-mcp's company scope. A token
+        // without the claim is a legacy grant; a malformed claim is rejected.
+        try {
+            $companyIds = OAuthCompanySelection::fromClaims($claims);
+        } catch (\InvalidArgumentException) {
+            throw new CustomUserMessageAuthenticationException('Invalid access token');
+        }
+        if ($companyIds !== null) {
+            $request->attributes->set(self::COMPANY_IDS_ATTRIBUTE, $companyIds);
+        }
 
         return new Passport(
             new UserBadge('oauth-user:' . $userId, function () use ($userId): User {

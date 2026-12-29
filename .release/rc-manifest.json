@@ -1,21 +1,21 @@
 {
-  "version": "1.0.23",
-  "rc": 2,
-  "branch": "rc/1.0.23-rc.2",
-  "baseMaster": "b1b7dfc225cf25247340cd2323d0bcfff452eb01",
-  "baseStaging": "b0d34a14905a55b97b4611d066fecf09c1701036",
-  "sourceSnapshot": "b0d34a14905a55b97b4611d066fecf09c1701036",
+  "version": "1.0.24",
+  "rc": 1,
+  "branch": "rc/1.0.24-rc.1",
+  "baseMaster": "be2c25b73b84eb558c7e2fe541150d51abd0f7c2",
+  "baseTag": "v1.0.23",
   "tasks": [
-    78
-  ],
-  "coveredIssues": [
-    78
+    108
   ],
   "taskRepository": "ControleOnline/api-platform-users",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-users": "b0d34a14905a55b97b4611d066fecf09c1701036"
+    "ControleOnline/api-platform-users": "977935a2488de2bd9c1483aef0583dcac3982d6e"
   },
-  "policy": "agents-brain-community#649 / CON-1546: publicacao imediata (regra temporaria 22/12), homologacao dispensada (24/12), RC unico congelado com todo o staging (23/12)",
-  "force_deploy": true
+  "composition": {
+    "task-108": [
+      "e3cb24ea97d88eb65dca3890b6d4b1935187b646",
+      "9e1216cd623091fbdf062e9792302b61d08dd5e6"
+    ]
+  }
 }

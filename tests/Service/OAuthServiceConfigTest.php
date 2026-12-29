@@ -35,7 +35,8 @@ final class OAuthServiceConfigTest extends TestCase
         self::assertSame(1, preg_match("#exclude: '\\.\\./\\.\\./src/\\{([^}]*)\\}'#", $config, $matches));
         $excluded = explode(',', $matches[1]);
 
-        $services = ['DbalOAuthRefreshTokenStore.php', 'OAuthRefreshTokenStoreInterface.php'];
+        // OAuthConsentCompanyScope is autowired (PeopleRoleService) for OAuthController (ui-login#85).
+        $services = ['DbalOAuthRefreshTokenStore.php', 'OAuthRefreshTokenStoreInterface.php', 'OAuthConsentCompanyScope.php'];
         foreach (glob(__DIR__ . '/../../src/Service/OAuth/*.php') ?: [] as $file) {
             if (in_array(basename($file), $services, true)) {
                 self::assertNotContains('Service/OAuth/' . basename($file), $excluded);
