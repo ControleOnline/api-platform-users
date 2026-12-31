@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ControleOnline\Service\OAuth;
 
 use ControleOnline\Service\DomainService;
+use ControleOnline\Service\OAuthResourceConfig;
 
 /**
  * Issuer and protected resource (RFC 8707 / RFC 9728) resolution: maps
@@ -16,6 +17,7 @@ final class OAuthProtectedResource
     public function __construct(
         private readonly DomainService $domainService,
         private readonly string $configuredIssuer,
+        private readonly OAuthResourceConfig $resources = new OAuthResourceConfig(),
     ) {
     }
 
@@ -46,6 +48,30 @@ final class OAuthProtectedResource
         return is_string($path) && preg_match('#^/mcp/[^/]+$#', $path) === 1;
     }
 
+    /** Where clients authenticate: another host when this service is only a resource server. */
+    public function getAuthorizationServer(): string
+    {
+        return $this->resources->authorizationServer ?? $this->getIssuer();
+    }
+
+    /** Configured service on another host; it has neither a frontend nor a login of its own. */
+    public function isExternal(string $resource): bool
+    {
+        return $this->resources->audience($resource) !== null;
+    }
+
+    public function hasExternalResources(): bool
+    {
+        return $this->resources->externalResources !== [];
+    }
+
+    public function metadataUri(string $resourcePath): string
+    {
+        return $this->resources->ownResource !== null
+            ? $this->resources->ownResource . self::metadataPath('/')
+            : $this->getIssuer() . self::metadataPath($resourcePath);
+    }
+
     public function getIssuer(): string
     {
         // API host from DomainService (request / main domain); configured issuer is fallback only.
@@ -74,6 +100,11 @@ final class OAuthProtectedResource
             return $this->normalizeTenantDomain($mainDomain);
         }
 
+        $external = $this->resources->audience($resource);
+        if ($external !== null) {
+            return $this->normalizeTenantDomain(substr($external, strlen('https://')));
+        }
+
         $resourceParts = parse_url(trim($resource));
         $issuerParts = parse_url($this->getIssuer());
         if (!is_array($resourceParts)
@@ -100,6 +131,10 @@ final class OAuthProtectedResource
 
     public function identifier(?string $tenantDomain = null): string
     {
+        if ($this->resources->ownResource !== null) {
+            return $this->resources->ownResource;
+        }
+
         if ($tenantDomain === null || trim($tenantDomain) === '') {
             return $this->getIssuer() . '/mcp';
         }

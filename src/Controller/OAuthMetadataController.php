@@ -40,7 +40,6 @@ final class OAuthMetadataController
     #[Route('/.well-known/oauth-protected-resource/mcp/{tenantDomain}', name: 'users_oauth_mcp_tenant_resource_metadata', methods: ['GET'], requirements: ['tenantDomain' => '[A-Za-z0-9.-]+'])]
     public function protectedResource(?string $tenantDomain = null): JsonResponse
     {
-        $issuer = $this->oauthService->getIssuer();
         try {
             $resource = $this->oauthService->protectedResourceIdentifier($tenantDomain);
         } catch (\InvalidArgumentException) {
@@ -49,7 +48,7 @@ final class OAuthMetadataController
 
         return new JsonResponse([
             'resource' => $resource,
-            'authorization_servers' => [$issuer],
+            'authorization_servers' => [$this->oauthService->protectedResource->getAuthorizationServer()],
             'scopes_supported' => $this->oauthService->getSupportedScopes(),
             'bearer_methods_supported' => ['header'],
             'resource_name' => 'ControleOnline MCP',
