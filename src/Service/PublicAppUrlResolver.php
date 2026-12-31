@@ -36,6 +36,12 @@ class PublicAppUrlResolver
         );
     }
 
+    /** Frontend configured on the server, ignoring the request domain. */
+    public function resolveConfigured(): string
+    {
+        return $this->resolveFrom(null, $this->readConfiguredDomain());
+    }
+
     /**
      * Pure resolution logic (testable with DomainService mock).
      *

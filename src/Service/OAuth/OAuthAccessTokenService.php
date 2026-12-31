@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ControleOnline\Service\OAuth;
 
+use ControleOnline\Service\OAuthResourceConfig;
 use Psr\Cache\CacheItemPoolInterface;
 
 /**
@@ -19,6 +20,7 @@ final class OAuthAccessTokenService
         private readonly OAuthTokenCodec $codec,
         private readonly CacheItemPoolInterface $cache,
         private readonly string $issuer,
+        private readonly OAuthResourceConfig $resources = new OAuthResourceConfig(),
     ) {
     }
 
@@ -34,12 +36,13 @@ final class OAuthAccessTokenService
         ?string $familyId,
         ?string $refreshToken,
         ?array $companyIds = null,
+        ?string $audience = null,
     ): array {
         $now = time();
         $claims = [
             'type' => 'access_token',
             'iss' => $this->issuer,
-            'aud' => $this->issuer . '/mcp',
+            'aud' => $audience ?? $this->issuer . '/mcp',
             'sub' => $userId,
             'tenant' => $tenant,
             'scope' => $scope,
@@ -71,7 +74,7 @@ final class OAuthAccessTokenService
     public function resolve(string $token): array
     {
         $claims = $this->codec->decode($token, 'access_token');
-        if (!$this->isIssuedHere($claims)
+        if (!$this->isMeantForThisServer($claims)
             || !is_int($claims['sub'] ?? null)
             || $claims['sub'] < 1
             || !is_string($claims['tenant'] ?? null)
@@ -136,7 +139,22 @@ final class OAuthAccessTokenService
     private function isIssuedHere(array $claims): bool
     {
         return ($claims['iss'] ?? null) === $this->issuer
-            && ($claims['aud'] ?? null) === $this->issuer . '/mcp';
+            && in_array(
+                $claims['aud'] ?? null,
+                [$this->issuer . '/mcp', ...$this->resources->externalResources],
+                true
+            );
+    }
+
+    /**
+     * A token minted for another resource is never accepted here, even with a valid signature.
+     *
+     * @param array<string, mixed> $claims
+     */
+    private function isMeantForThisServer(array $claims): bool
+    {
+        return ($claims['iss'] ?? null) === ($this->resources->authorizationServer ?? $this->issuer)
+            && ($claims['aud'] ?? null) === ($this->resources->ownResource ?? $this->issuer . '/mcp');
     }
 
     /** @phpstan-assert-if-true string $jti */

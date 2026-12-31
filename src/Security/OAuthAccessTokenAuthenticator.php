@@ -6,7 +6,6 @@ namespace ControleOnline\Security;
 
 use ControleOnline\Entity\User;
 use ControleOnline\Service\OAuth\OAuthCompanySelection;
-use ControleOnline\Service\OAuth\OAuthProtectedResource;
 use ControleOnline\Service\OAuthService;
 use ControleOnline\Service\PeopleRoleService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -115,9 +114,8 @@ final class OAuthAccessTokenAuthenticator extends AbstractAuthenticator
         );
     }
 
-    /** Same mapping as OAuthTenantRequestListener (OAuthProtectedResource::metadataPath). */
     private function resourceMetadataUri(string $path): string
     {
-        return $this->oauthService->getIssuer() . OAuthProtectedResource::metadataPath($path);
+        return $this->oauthService->protectedResource->metadataUri($path);
     }
 }
