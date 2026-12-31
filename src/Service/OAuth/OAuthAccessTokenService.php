@@ -74,8 +74,36 @@ final class OAuthAccessTokenService
     public function resolve(string $token): array
     {
         $claims = $this->codec->decode($token, 'access_token');
-        if (!$this->isMeantForThisServer($claims)
-            || !is_int($claims['sub'] ?? null)
+        if (!$this->isMeantForThisServer($claims)) {
+            throw new \InvalidArgumentException('Invalid access token');
+        }
+
+        return $this->validated($claims);
+    }
+
+    /**
+     * Token issued here for a configured external service, which forwards it to the API for its user.
+     *
+     * @return array<string, mixed>
+     */
+    public function resolveDelegated(string $token): array
+    {
+        $claims = $this->codec->decode($token, 'access_token');
+        if (($claims['iss'] ?? null) !== $this->issuer
+            || !in_array($claims['aud'] ?? null, $this->resources->externalResources, true)) {
+            throw new \InvalidArgumentException('Invalid access token');
+        }
+
+        return $this->validated($claims);
+    }
+
+    /**
+     * @param array<string, mixed> $claims
+     * @return array<string, mixed>
+     */
+    private function validated(array $claims): array
+    {
+        if (!is_int($claims['sub'] ?? null)
             || $claims['sub'] < 1
             || !is_string($claims['tenant'] ?? null)
             || trim($claims['tenant']) === '') {
