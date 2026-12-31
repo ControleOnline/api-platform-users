@@ -1,21 +1,25 @@
 {
-  "version": "1.0.24",
+  "version": "1.0.25",
   "rc": 1,
-  "branch": "rc/1.0.24-rc.1",
-  "baseMaster": "be2c25b73b84eb558c7e2fe541150d51abd0f7c2",
-  "baseTag": "v1.0.23",
+  "branch": "rc/1.0.25-rc.1",
+  "baseMaster": "e4ca6d7568f1212daf801460b9d5f90e2df0836f",
   "tasks": [
-    108
+    1144
   ],
-  "taskRepository": "ControleOnline/api-platform-users",
+  "coveredIssues": [
+    "ControleOnline/api-community#1144"
+  ],
+  "taskRepository": "ControleOnline/api-community",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-users": "977935a2488de2bd9c1483aef0583dcac3982d6e"
+    "ControleOnline/api-platform-users": "e4ca6d7568f1212daf801460b9d5f90e2df0836f"
   },
-  "composition": {
-    "task-108": [
-      "e3cb24ea97d88eb65dca3890b6d4b1935187b646",
-      "9e1216cd623091fbdf062e9792302b61d08dd5e6"
+  "sources": {
+    "task-1144": [
+      "b5fd606",
+      "b3c50a4",
+      "a480512"
     ]
-  }
+  },
+  "validation": "master + cherry-pick -x só dos commits da task #1144. Testado junto com as outras RCs da task no kernel da API: catálogo, acesso e recusas. Aguardando autorização de produção. O commit do composer.lock ficou fora: o master não versiona esse arquivo."
 }
