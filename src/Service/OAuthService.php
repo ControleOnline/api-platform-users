@@ -41,7 +41,7 @@ final class OAuthService
     private string $issuer;
     private OAuthTokenCodec $codec;
     private OAuthAccessTokenService $accessTokens;
-    private OAuthProtectedResource $protectedResource;
+    public readonly OAuthProtectedResource $protectedResource;
     private OAuthClientRegistrationService $clientRegistration;
     private OAuthAuthorizationCodeGuard $authorizationCodes;
     private ?OAuthRefreshTokenService $refreshTokens = null;
@@ -59,6 +59,7 @@ final class OAuthService
         private readonly array $defaultScopes = [],
         ?OAuthRefreshTokenStoreInterface $refreshTokenStore = null,
         int $refreshTokenTtl = self::DEFAULT_REFRESH_TOKEN_TTL,
+        private readonly OAuthResourceConfig $resources = new OAuthResourceConfig(),
     ) {
         $issuer = trim($issuer);
         $this->issuer = rtrim(
@@ -67,8 +68,8 @@ final class OAuthService
         );
         $this->codec = new OAuthTokenCodec($secret);
         $this->authorizationCodes = new OAuthAuthorizationCodeGuard($cache, $lockFactory);
-        $this->accessTokens = new OAuthAccessTokenService($this->codec, $cache, $this->issuer);
-        $this->protectedResource = new OAuthProtectedResource($domainService, $this->issuer);
+        $this->accessTokens = new OAuthAccessTokenService($this->codec, $cache, $this->issuer, $resources);
+        $this->protectedResource = new OAuthProtectedResource($domainService, $this->issuer, $resources);
         if ($refreshTokenStore !== null) {
             $this->refreshTokens = new OAuthRefreshTokenService(
                 $this->codec,
@@ -78,6 +79,7 @@ final class OAuthService
                 $this->issuer,
                 $refreshTokenTtl,
                 $this->protectedResource->resolveTenant(...),
+                $resources,
             );
         }
         $this->clientRegistration = new OAuthClientRegistrationService(
@@ -244,6 +246,7 @@ final class OAuthService
         }
 
         $companyIds = OAuthCompanySelection::fromRequest($params, $allowedCompanyIds);
+        $audience = $this->resources->audience($authorization['resource']);
         $jti = bin2hex(random_bytes(24));
         $code = $this->codec->sign(OAuthCompanySelection::withClaim([
             'type' => 'authorization_code',
@@ -257,6 +260,7 @@ final class OAuthService
             'jti' => $jti,
             'iat' => time(),
             'exp' => time() + OAuthAuthorizationCodeGuard::AUTHORIZATION_CODE_TTL,
+            ...($audience === null ? [] : ['resource' => $audience]),
         ], $companyIds));
 
         return ['redirect_to' => OAuthRedirectUri::appendQuery($authorization['redirect_uri'], [
@@ -341,6 +345,7 @@ final class OAuthService
             }
         }
 
+        $audience = $this->resources->grantedAudience($claims['resource'] ?? null, $params['resource'] ?? null);
         $companyIds = OAuthCompanySelection::fromClaims($claims);
         $this->authorizationCodes->consume((string) $claims['jti']);
 
@@ -352,10 +357,9 @@ final class OAuthService
                 (string) $claims['tenant'],
                 hash('sha256', $clientId),
                 (string) $claims['scope'],
-                $companyIds
+                $companyIds, $audience
             );
-            $familyId = $family['family_id'];
-            $refreshToken = $family['refresh_token'];
+            ['family_id' => $familyId, 'refresh_token' => $refreshToken] = $family;
         }
 
         return $this->accessTokens->tokenResponse(
@@ -363,9 +367,8 @@ final class OAuthService
             (string) $claims['tenant'],
             (string) $claims['scope'],
             hash('sha256', $clientId),
-            $familyId,
-            $refreshToken,
-            $companyIds
+            $familyId, $refreshToken,
+            $companyIds, $audience
         );
     }
 
@@ -442,6 +445,12 @@ final class OAuthService
     public function resolveAccessToken(string $token): array
     {
         return $this->accessTokens->resolve($token);
+    }
+
+    /** @return array<string, mixed> */
+    public function resolveDelegatedToken(string $token): array
+    {
+        return $this->accessTokens->resolveDelegated($token);
     }
 
     /**

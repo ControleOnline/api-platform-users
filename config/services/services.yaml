@@ -48,6 +48,13 @@ services:
             $refreshTokenStore: '@ControleOnline\Service\OAuth\DbalOAuthRefreshTokenStore'
             # 60 days, sliding on each rotation (api-platform-mcp#230).
             $refreshTokenTtl: 5184000
+            $resources: '@ControleOnline\Service\OAuthResourceConfig'
+    # api-community#1144, all optional: see the class.
+    ControleOnline\Service\OAuthResourceConfig:
+        arguments:
+            $externalResources: '%env(default::OAUTH_EXTERNAL_RESOURCES)%'
+            $authorizationServer: '%env(default::OAUTH_AUTHORIZATION_SERVER)%'
+            $ownResource: '%env(default::OAUTH_RESOURCE)%'
     ControleOnline\EventListener\OAuthTenantRequestListener:
         tags:
             # MultiTenancy's DatabaseSwitchListener runs at priority 512.
