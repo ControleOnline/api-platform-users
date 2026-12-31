@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ControleOnline\Service\OAuth;
 
+use ControleOnline\Service\OAuthResourceConfig;
 use Psr\Cache\CacheItemPoolInterface;
 
 /**
@@ -34,6 +35,7 @@ final class OAuthRefreshTokenService
         private readonly string $issuer,
         private readonly int $refreshTokenTtl,
         private readonly \Closure $resolveTenantFromResource,
+        private readonly OAuthResourceConfig $resources = new OAuthResourceConfig(),
     ) {
     }
 
@@ -43,10 +45,10 @@ final class OAuthRefreshTokenService
      * @param list<int>|null $companyIds organizations ticked on consent, kept in the signed token
      * @return array{family_id: string, refresh_token: string}
      */
-    public function startFamily(int $userId, string $tenant, string $clientIdHash, string $scope, ?array $companyIds = null): array
+    public function startFamily(int $userId, string $tenant, string $clientIdHash, string $scope, ?array $companyIds = null, ?string $audience = null): array
     {
         $familyId = bin2hex(random_bytes(24));
-        $refreshToken = $this->issue($familyId, $tenant, $companyIds);
+        $refreshToken = $this->issue($familyId, $tenant, $companyIds, $audience);
         $now = time();
         $this->store->create([
             'token_hash' => hash('sha256', $refreshToken),
@@ -104,9 +106,10 @@ final class OAuthRefreshTokenService
 
         $this->assertUsable($record, $clientId, $now);
         $this->assertSameTenant($params, $record['tenant']);
+        $audience = $this->resources->grantedAudience($claims['resource'] ?? null, $params['resource'] ?? null);
         $scope = $this->narrowedScope($params, $record['scope']);
 
-        $newRefreshToken = $this->issue($record['family_id'], $record['tenant'], $companyIds);
+        $newRefreshToken = $this->issue($record['family_id'], $record['tenant'], $companyIds, $audience);
         $newRecord = [
             'token_hash' => hash('sha256', $newRefreshToken),
             'family_id' => $record['family_id'],
@@ -139,7 +142,8 @@ final class OAuthRefreshTokenService
             $record['client_id_hash'],
             $record['family_id'],
             $newRefreshToken,
-            $companyIds
+            $companyIds,
+            $audience
         );
     }
 
@@ -241,7 +245,7 @@ final class OAuthRefreshTokenService
     }
 
     /** @param list<int>|null $companyIds */
-    private function issue(string $familyId, string $tenant, ?array $companyIds): string
+    private function issue(string $familyId, string $tenant, ?array $companyIds, ?string $audience = null): string
     {
         $now = time();
 
@@ -253,6 +257,7 @@ final class OAuthRefreshTokenService
             'jti' => bin2hex(random_bytes(24)),
             'iat' => $now,
             'exp' => $now + $this->refreshTokenTtl,
+            ...($audience === null ? [] : ['resource' => $audience]),
         ], $companyIds));
     }
 }

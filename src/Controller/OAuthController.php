@@ -74,7 +74,11 @@ final class OAuthController
         }
 
         // Resolve the consent origin from tenant-aware configuration, never from a request redirect.
-        $consentUrl = $this->publicAppUrlResolver->resolve() . '/mcp/oauth/consent';
+        // An external resource has no frontend of its own (the tenant is the resource host).
+        $frontend = $this->oauthService->protectedResource->isExternal($params['resource'])
+            ? $this->publicAppUrlResolver->resolveConfigured()
+            : $this->publicAppUrlResolver->resolve();
+        $consentUrl = $frontend . '/mcp/oauth/consent';
 
         return new RedirectResponse(
             $consentUrl . '?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986),

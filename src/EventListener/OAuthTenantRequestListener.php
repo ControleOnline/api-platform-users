@@ -6,7 +6,6 @@ namespace ControleOnline\EventListener;
 
 use ControleOnline\Security\OAuthAccessTokenAuthenticator;
 use ControleOnline\Service\OAuth\OAuthCompanySelection;
-use ControleOnline\Service\OAuth\OAuthProtectedResource;
 use ControleOnline\Service\OAuthService;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -229,6 +228,6 @@ final class OAuthTenantRequestListener
 
     private function resourceMetadataUri(string $path): string
     {
-        return $this->oauthService->getIssuer() . OAuthProtectedResource::metadataPath($path);
+        return $this->oauthService->protectedResource->metadataUri($path);
     }
 }
