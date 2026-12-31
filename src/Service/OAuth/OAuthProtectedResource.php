@@ -60,6 +60,11 @@ final class OAuthProtectedResource
         return $this->resources->audience($resource) !== null;
     }
 
+    public function hasExternalResources(): bool
+    {
+        return $this->resources->externalResources !== [];
+    }
+
     public function metadataUri(string $resourcePath): string
     {
         return $this->resources->ownResource !== null

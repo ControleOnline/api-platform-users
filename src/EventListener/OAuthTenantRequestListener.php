@@ -116,6 +116,10 @@ final class OAuthTenantRequestListener
             return;
         }
 
+        if (preg_match('#^/mcp/?$#', $path) !== 1 && $this->acceptDelegatedToken($request)) {
+            return;
+        }
+
         // JSON-RPC MCP only: /mcp or /mcp/{tenant.domain} — never /mcp/chat (api-token UI chat)
         if (preg_match('#^/mcp/?$#', $path) === 1) {
             // root MCP endpoint
@@ -193,6 +197,40 @@ final class OAuthTenantRequestListener
                 ['Retry-After' => '5', 'Cache-Control' => 'no-store']
             ));
         }
+    }
+
+    /**
+     * Token issued for a configured external service (OAUTH_EXTERNAL_RESOURCES) calling the API on behalf of its
+     * user. OAuthDelegatedAccessListener limits what it reaches. Any other bearer token is left to its own
+     * authenticator.
+     */
+    private function acceptDelegatedToken(Request $request): bool
+    {
+        if (!$this->oauthService->protectedResource->hasExternalResources()
+            || preg_match('/^Bearer\\s+(\\S+)$/i', trim((string) $request->headers->get('Authorization', '')), $matches) !== 1) {
+            return false;
+        }
+
+        try {
+            $claims = $this->oauthService->resolveDelegatedToken($matches[1]);
+            $companyIds = OAuthCompanySelection::fromClaims($claims);
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
+
+        $request->headers->set('app-domain', (string) $claims['tenant']);
+        $request->attributes->set('app-domain', (string) $claims['tenant']);
+        $request->attributes->set('oauth_user_id', (int) $claims['sub']);
+        $request->attributes->set('oauth_scopes', (string) $claims['scope']);
+        $request->attributes->set(OAuthAccessTokenAuthenticator::DELEGATED_CLAIMS_ATTRIBUTE, $claims);
+        if ($companyIds !== null) {
+            $request->attributes->set(OAuthAccessTokenAuthenticator::COMPANY_IDS_ATTRIBUTE, $companyIds);
+        }
+        // One identity per request: the token, never an API key sent along with it.
+        $request->headers->remove('API-TOKEN');
+        $request->headers->remove('API-KEY');
+
+        return true;
     }
 
     private function isApiHostOAuthEndpoint(Request $request): bool

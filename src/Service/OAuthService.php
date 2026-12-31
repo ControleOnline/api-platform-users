@@ -357,11 +357,9 @@ final class OAuthService
                 (string) $claims['tenant'],
                 hash('sha256', $clientId),
                 (string) $claims['scope'],
-                $companyIds,
-                $audience
+                $companyIds, $audience
             );
-            $familyId = $family['family_id'];
-            $refreshToken = $family['refresh_token'];
+            ['family_id' => $familyId, 'refresh_token' => $refreshToken] = $family;
         }
 
         return $this->accessTokens->tokenResponse(
@@ -369,10 +367,8 @@ final class OAuthService
             (string) $claims['tenant'],
             (string) $claims['scope'],
             hash('sha256', $clientId),
-            $familyId,
-            $refreshToken,
-            $companyIds,
-            $audience
+            $familyId, $refreshToken,
+            $companyIds, $audience
         );
     }
 
@@ -449,6 +445,12 @@ final class OAuthService
     public function resolveAccessToken(string $token): array
     {
         return $this->accessTokens->resolve($token);
+    }
+
+    /** @return array<string, mixed> */
+    public function resolveDelegatedToken(string $token): array
+    {
+        return $this->accessTokens->resolveDelegated($token);
     }
 
     /**

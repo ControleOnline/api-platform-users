@@ -25,6 +25,8 @@ final class OAuthAccessTokenAuthenticator extends AbstractAuthenticator
 {
     /** Request attribute read by api-platform-mcp PeopleRoleCompanyScopeProvider. */
     public const COMPANY_IDS_ATTRIBUTE = 'oauth_company_ids';
+    /** Claims of a verified token of an external service (OAuthTenantRequestListener), on any API route. */
+    public const DELEGATED_CLAIMS_ATTRIBUTE = 'oauth_delegated_claims';
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
@@ -35,6 +37,10 @@ final class OAuthAccessTokenAuthenticator extends AbstractAuthenticator
 
     public function supports(Request $request): ?bool
     {
+        if (is_array($request->attributes->get(self::DELEGATED_CLAIMS_ATTRIBUTE))) {
+            return true;
+        }
+
         $path = $request->getPathInfo();
         $isMcpJsonRpc = preg_match('#^/mcp/?$#', $path) === 1
             || preg_match('#^/mcp/((?=.*\.)[^/]+)/?$#', $path) === 1;
@@ -51,7 +57,8 @@ final class OAuthAccessTokenAuthenticator extends AbstractAuthenticator
         }
 
         try {
-            $claims = $this->oauthService->resolveAccessToken($matches[1]);
+            $claims = $request->attributes->get(self::DELEGATED_CLAIMS_ATTRIBUTE)
+                ?? $this->oauthService->resolveAccessToken($matches[1]);
         } catch (\InvalidArgumentException) {
             throw new CustomUserMessageAuthenticationException('Invalid access token');
         }
