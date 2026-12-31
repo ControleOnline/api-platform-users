@@ -6,6 +6,8 @@ use ControleOnline\Entity\People;
 use ControleOnline\Entity\PeopleLink;
 use ControleOnline\Entity\User;
 use ControleOnline\Entity\Timezone;
+use ControleOnline\Service\CentralUserRegistrar;
+use ControleOnline\Service\DomainService;
 use ControleOnline\Service\FileService;
 use ControleOnline\Service\PeopleRoleService;
 use ControleOnline\Service\UserService;
@@ -176,11 +178,71 @@ class UserServiceTest extends TestCase
         self::assertSame('user_people.id = :myPeopleId', (string) $queryBuilder->getDQLPart('where'));
     }
 
+    /** @return array{0:EntityManagerInterface,1:\Doctrine\DBAL\Connection,2:UserService,3:\ArrayObject,4:People} */
+    private function centralScenario(bool $enabled, int $httpStatus, string $httpBody): array
+    {
+        $company = $this->people(10);
+        $currentPeople = $this->people(1, [$this->link($company)]);
+        $targetPeople = $this->people(2, [$this->link($company)->setLinkType('manager')]);
+        $timezoneRepository = $this->createMock(\Doctrine\ORM\EntityRepository::class);
+        $timezoneRepository->method('findOneBy')->willReturn((new Timezone())->setName('America/Sao_Paulo'));
+        $userRepository = $this->createMock(\Doctrine\ORM\EntityRepository::class);
+        $userRepository->method('findOneBy')->willReturn(null);
+        $connection = $this->createMock(\Doctrine\DBAL\Connection::class);
+        $connection->method('isTransactionActive')->willReturn(true);
+        $manager = $this->createMock(EntityManagerInterface::class);
+        $manager->method('getConnection')->willReturn($connection);
+        $manager->method('getRepository')->willReturnCallback(static fn(string $c): object => $c === User::class ? $userRepository : $timezoneRepository);
+        $domain = $this->createStub(DomainService::class);
+        $domain->method('getDomain')->willReturn('erp.jaguncos.com.br');
+        $calls = new \ArrayObject();
+        $registrar = new CentralUserRegistrar($domain, $enabled, 'https://auth.example', str_repeat('k', 40), function (string $url, string $key, array $payload) use ($calls, $httpStatus, $httpBody): array {
+            $calls->append([$url, $key, $payload]);
+            return [$httpStatus, $httpBody];
+        });
+        $service = $this->buildService($manager, $currentPeople, [$company], [$company], $registrar);
+
+        return [$manager, $connection, $service, $calls, $targetPeople];
+    }
+
+    public function testCreateUserWithCentralLoginOffNeverCallsTheAuthNorOpensATransaction(): void
+    {
+        [$manager, $connection, $service, $calls, $people] = $this->centralScenario(false, 200, '{"status":"created"}');
+        $connection->expects(self::never())->method('beginTransaction');
+        $service->createUser($people, 'ana@example.com', 'secret');
+        self::assertCount(0, $calls);
+    }
+
+    public function testCreateUserWithCentralLoginOnRegistersTenantAndPersonInTheAuth(): void
+    {
+        [$manager, $connection, $service, $calls, $people] = $this->centralScenario(true, 200, '{"status":"linked"}');
+        $connection->expects(self::once())->method('beginTransaction');
+        $connection->expects(self::once())->method('commit');
+        $connection->expects(self::never())->method('rollBack');
+        $service->createUser($people, 'ana@example.com', 'secret');
+        self::assertCount(1, $calls);
+        self::assertSame('https://auth.example/sso/register', $calls[0][0]);
+        self::assertSame(['manager'], $calls[0][2]['roles']);
+        self::assertSame('erp.jaguncos.com.br', $calls[0][2]['tenant_host']);
+        self::assertSame('ana@example.com', $calls[0][2]['login']);
+        self::assertSame(2, $calls[0][2]['people_id']);
+    }
+
+    public function testCreateUserRollsBackWhenTheAuthRefuses(): void
+    {
+        [$manager, $connection, $service, $calls, $people] = $this->centralScenario(true, 502, '{"status":"error"}');
+        $connection->expects(self::once())->method('rollBack');
+        $connection->expects(self::never())->method('commit');
+        $this->expectException(\RuntimeException::class);
+        $service->createUser($people, 'ana@example.com', 'secret');
+    }
+
     private function buildService(
         EntityManagerInterface $manager,
         People $currentPeople,
         array $employeeCompanies,
-        array $managedCompanies
+        array $managedCompanies,
+        ?CentralUserRegistrar $registrar = null
     ): UserService {
         $currentUser = (new User())->setPeople($currentPeople);
 
@@ -206,7 +268,9 @@ class UserServiceTest extends TestCase
             $this->createStub(FileService::class),
             $security,
             $roles,
-            $requestStack
+            $requestStack,
+            null,
+            $registrar
         );
     }
     private function people(?int $id = null, ?array $links = null, int $enabled = 1): People
